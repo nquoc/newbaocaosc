@@ -1,0 +1,4937 @@
+/**
+ * new_ui.js - Logic hoàn toàn độc lập cho new_dashboard.html (Left Sidebar Layout)
+ * Đọc dữ liệu TRỰC TIẾP 100% qua Google Service Account từ spreadsheet:
+ *   https://docs.google.com/spreadsheets/d/1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY/
+ * Không phụ thuộc index.html, app.js hay Apps Script API (API_BASE).
+ */
+
+(function () {
+  const NEW_TAB_KEY = 'tc_new_dashboard_tab';
+  const SIDEBAR_COLLAPSED_KEY = 'tc_new_sidebar_collapsed';
+  const SIDEBAR_EXPANDED_KEY = 'tc_new_sidebar_expanded';
+  const CACHE_KEY_NUI_GS = 'nui_google_sheets_v1';
+  const CACHE_KEY_NUI_OFFLINE_EFF = 'nui_offline_eff_v1';
+  const CACHE_KEY_NUI_TIEN_ONLINE = 'nui_tien_online_v1';
+  const CACHE_KEY_NUI_DATATON_TAB2 = 'nui_dataton_tab2_v1';
+  const CACHE_KEY_NUI_MUCTIEU = 'nui_muctieu_sheet46_v1';
+  const MAIN_SPREADSHEET_ID = '1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY';
+  const OFFLINE_EFF_SPREADSHEET_ID = '11DE5jJZCeGppQhzXyLoMKy2bCLO9DnCqqOErBmIm6YU';
+  const OFFLINE_EFF_RANGES = [
+    "'Thang 11'!A1:W", // gid=184711837 (Tháng 11)
+    "'Thang 12'!A1:W"  // gid=882358320 (Tháng 12)
+  ];
+  const TIEN_ONLINE_SPREADSHEET_ID = '1hrK6jaADsResGrHDfWEhGpNRsQbwNk4XoCwiWn2eGGU';
+  const TIEN_ONLINE_RANGES = [
+    "'Chấm call'!A1:O" // gid=132735343 (Kiểm soát call Online của Tiến)
+  ];
+  const DATATON_TAB2_RANGES = [
+    "'Data tồn offline'!A1:U", // gid=744078702 (Data tồn offline)
+    "'Data tồn online'!A1:M"   // gid=1606530492 (Data tồn online)
+  ];
+  const MUCTIEU_SPREADSHEET_ID = '1zC0o3GCFMrzqBR4nhlZeOxIRGlNxr2RrAKNPZY3w7Ms';
+  const MUCTIEU_RANGES = [
+    "'Sheet46'!A1:I200" // gid=895115532 (Mục tiêu Offline & Online theo tháng)
+  ];
+
+  const NUI_RANGES = [
+    "'Quân số'!B1:H4",                      // 0: Quân số theo Miền & Vị trí
+    "'Quân số'!A6:C30",                     // 1: Quân số theo Khu vực / Tỉnh thành
+    "'KPI /addon'!A1:I400",                 // 2: KPI Tổng hợp Offline & Online + Talktime + SLA
+    "'Dữ liệu KPI'!A1:R150",                // 3: Chi tiết KPI từng nhân sự Offline & Online
+    "'Active'!A1:I20",                      // 4: Active Rate 2026 & KPI Quý 4
+    "'impact theo tỉnh/tp'!A1:R100",        // 5: Impact theo Tỉnh/TP (A:H) & Chi tiết theo Team (J:R)
+    "'Impact theo tệp /ngành hàng'!A1:Z30", // 6: Impact theo Nguồn Data & Ngành hàng / Sản phẩm
+    "'impact online'!A1:Z50",               // 7: Impact Online theo Tệp & theo Tháng
+    "'Khách ký mới'!A1:H50"                 // 8: Tỷ lệ chăm khách New & Tỷ lệ Inactive 2026
+  ];
+
+  const NUI_TABS = [
+    {
+      id: 'quanso',
+      num: 'Tab 1',
+      icon: '👥',
+      label: 'Quân số',
+      subItems: []
+    },
+    {
+      id: 'hieusuat',
+      num: 'Tab 2',
+      icon: '⚡',
+      label: 'Hiệu suất & Chất lượng',
+      subItems: [
+        { key: 'online', icon: '🌐', label: 'Online (Hiệu suất · CL)' },
+        { key: 'offline', icon: '🏢', label: 'Offline (Hiệu suất · CL)' },
+        { key: 'dataton_online', icon: '📦', label: 'Data tồn Online' },
+        { key: 'dataton_offline', icon: '📦', label: 'Data tồn Offline' }
+      ]
+    },
+    {
+      id: 'kpi',
+      num: 'Tab 3',
+      icon: '🎯',
+      label: 'KPI',
+      subItems: [
+        { key: 'online', icon: '🌐', label: 'KPI Online' },
+        { key: 'offline', icon: '🏢', label: 'KPI Offline' }
+      ]
+    },
+    {
+      id: 'activemuctieu',
+      num: 'Tab 4',
+      icon: '📈',
+      label: 'Active, Mục Tiêu & Impact',
+      subItems: [
+        { key: 'active', icon: '🔵', label: 'Active Rate' },
+        { key: 'khachkymoi', icon: '🆕', label: 'Khách ký mới' },
+        { key: 'muctieu', icon: '🎯', label: 'Mục tiêu' },
+        { key: 'offline', icon: '🏢', label: 'Offline Impact' },
+        { key: 'online', icon: '🌐', label: 'Online Impact' }
+      ]
+    },
+    {
+      id: 'tieptrienkhai',
+      num: 'Tab 6',
+      icon: '📁',
+      label: 'Các Tệp Triển Khai',
+      subItems: [
+        { key: 'fnb', icon: '🍔', label: 'F&B lớn / lỗi' },
+        { key: 'booking', icon: '🏨', label: 'Booking (3 sao)' },
+        { key: 'retail', icon: '🛒', label: 'Retail lớn (HĐĐT)' },
+        { key: 'taiky', icon: '🔄', label: 'Tái ký' },
+        { key: 'poslock', icon: '🔒', label: 'Máy POS Lock' }
+      ]
+    }
+  ];
+
+  const NUI_GS_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    headcountRegionRaw: null,
+    headcountProvinceRaw: null,
+    kpiAddonBlocks: [],
+    kpiOfflineDetail: null,
+    kpiOnlineDetail: null,
+    activeRateRaw: null,
+    kpiQ4Raw: null,
+    provinceImpactRaw: null,
+    provinceTeamDetailRaw: null,
+    impactMonths: null,
+    impactOnlineMuc1: null,
+    impactOnlineMuc2: null,
+    khachKyMoiCareRaw: null,
+    khachKyMoiInactiveTitle: '',
+    khachKyMoiInactiveRaw: null
+  };
+
+  const NUI_OFFLINE_EFF_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    rowCount: 0,
+    excludedCoacherCount: 0
+  };
+
+  const NUI_TIEN_ONLINE_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    records: []
+  };
+
+  const NUI_DATATON_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    offline: [],
+    online: []
+  };
+
+  const NUI_MUCTIEU_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    blocks: []
+  };
+
+  const NUI_STATE = {
+    activeTab: 'quanso',
+    expandedTabs: new Set(),
+    tab1ProvinceSearch: '',
+    tab1CollapsedClusters: new Set(),
+    tab2Channel: 'online',
+    tab2OnlineSearch: '',
+    tab2OnlineMonth: 'all',
+    tab2OnlineSc: 'all',
+    tab2OnlineEvalFilter: 'all',
+    tab2OnlineQuery: '',
+    tab2OnlineShowAll: false,
+    tab2DataTonChannel: 'all',
+    tab2DataTonMonth: 'all',
+    tab2DataTonProduct: 'all',
+    tab2DataTonOwner: 'all',
+    tab2DataTonJob: 'all',
+    tab2DataTonProvince: 'all',
+    tab2DataTonSource: 'all',
+    tab2DataTonPoolMode: 'all',
+    tab2DataTonQuery: '',
+    tab2DataTonShowAll: false,
+    tab2OfflineCoach: 'all',
+    tab2OfflineSort: { k: 'atcPerCong', dir: -1 },
+    tab2UserFiltered: false,
+    tab2ExpandedSc: '',
+    tab2AtcRegion: 'all',
+    tab2AtcMonth: 'all',
+    tab2AtcStatus: 'all',
+    tab2AtcQuery: '',
+    tab3Channel: 'online',
+    tab3Month: 0,
+    tab3OnlineSearch: '',
+    tab3OfflineCoach: 'all',
+    tab3OfflineSearch: '',
+    tab3OfflineSort: { k: 'pctKpiActive', dir: -1 },
+    tab4Section: 'active',
+    tab4ActiveSort: { k: 'mNum', dir: 1 },
+    tab4KkmSort: { k: 0, dir: -1 },
+    tab4MucTieuMonth: 0,
+    tab4ProvinceSearch: '',
+    tab4ImpactMonth: '',
+    tab4OnlineMonthSort: { k: 0, dir: 1 },
+    tab6Section: 'fnb',
+    tab6FnbSearch: '',
+    charts: {}
+  };
+
+  window.NUI_GS_STATE = NUI_GS_STATE;
+  window.NUI_OFFLINE_EFF_STATE = NUI_OFFLINE_EFF_STATE;
+  window.NUI_TIEN_ONLINE_STATE = NUI_TIEN_ONLINE_STATE;
+  window.NUI_DATATON_STATE = NUI_DATATON_STATE;
+  window.NUI_MUCTIEU_STATE = NUI_MUCTIEU_STATE;
+
+  /* ========================================================================
+     1. GOOGLE SERVICE ACCOUNT LOADER (100% TRỰC TIẾP TỪ SPREADSHEET CHÍNH)
+     ======================================================================== */
+  function parseKpiAddonBlocks(rows) {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const blocks = [];
+    let current = null;
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const firstCell = String(r[0] || '').trim();
+      const m = firstCell.match(/^KPI\s+TEAM\s+(OFFLINE|ONLINE)\s+THÁNG\s*(\d+)/i);
+      if (m) {
+        if (current) blocks.push(current);
+        current = {
+          channel: m[1].toLowerCase(),
+          monthNum: parseInt(m[2], 10),
+          title: firstCell,
+          headers: null,
+          rows: [],
+          totalRow: null
+        };
+        continue;
+      }
+      if (!current) continue;
+      if (!r.some(c => String(c || '').trim() !== '')) {
+        blocks.push(current);
+        current = null;
+        continue;
+      }
+      if (!current.headers) {
+        current.headers = r.map(c => String(c || '').trim());
+      } else if (/toàn quốc|tổng/i.test(firstCell)) {
+        current.totalRow = r;
+      } else {
+        current.rows.push(r);
+      }
+    }
+    if (current) blocks.push(current);
+    return blocks;
+  }
+
+  function parseDuLieuKpiSheet(rows) {
+    if (!Array.isArray(rows) || rows.length < 2) return { offline: null, online: null };
+
+    let onlineHeaderIdx = -1;
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const joined = r.map(c => String(c || '').trim().toLowerCase()).join('|');
+      if (joined.includes('khu vực') && joined.includes('mnv') && joined.includes('đầu số')) {
+        onlineHeaderIdx = i;
+        break;
+      }
+    }
+
+    const offlineEnd = onlineHeaderIdx > 0 ? onlineHeaderIdx : rows.length;
+    const offlineHeaders = (rows[0] || []).map(c => String(c || '').trim());
+    const offlineRows = [];
+    for (let i = 1; i < offlineEnd; i++) {
+      const r = rows[i] || [];
+      if (String(r[0] || '').trim()) offlineRows.push(r);
+    }
+
+    let online = null;
+    if (onlineHeaderIdx > 0) {
+      const onlineHeaders = (rows[onlineHeaderIdx] || []).map(c => String(c || '').trim());
+      const onlineRows = [];
+      let totalRow = null;
+      for (let i = onlineHeaderIdx + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        if (!r.some(c => String(c || '').trim() !== '')) continue;
+        const c1 = String(r[1] || '').trim().toLowerCase();
+        const c0 = String(r[0] || '').trim().toLowerCase();
+        if (c1 === 'total' || c0 === 'total' || c0 === 'tổng') totalRow = r;
+        else if (String(r[3] || '').trim() || String(r[0] || '').trim()) onlineRows.push(r);
+      }
+      online = { headers: onlineHeaders, rows: onlineRows, totalRow };
+    }
+
+    return { offline: { headers: offlineHeaders, rows: offlineRows }, online };
+  }
+
+  function applyNuiValueRanges(valueRanges, source, timeStr) {
+    if (!Array.isArray(valueRanges) || valueRanges.length < 8) return;
+
+    NUI_GS_STATE.headcountRegionRaw = valueRanges[0]?.values || null;
+    NUI_GS_STATE.headcountProvinceRaw = valueRanges[1]?.values || null;
+    NUI_GS_STATE.kpiAddonBlocks = parseKpiAddonBlocks(valueRanges[2]?.values || []);
+
+    const kpiParsed = parseDuLieuKpiSheet(valueRanges[3]?.values || []);
+    NUI_GS_STATE.kpiOfflineDetail = kpiParsed.offline;
+    NUI_GS_STATE.kpiOnlineDetail = kpiParsed.online;
+
+    const activeVals = valueRanges[4]?.values || [];
+    NUI_GS_STATE.activeRateRaw = activeVals.slice(1).map(r => r.slice(0, 4)).filter(r => r.some(c => String(c || '').trim() !== ''));
+    NUI_GS_STATE.kpiQ4Raw = activeVals.slice(0, 5).map(r => r.slice(5, 9)).filter(r => r.some(c => String(c || '').trim() !== ''));
+
+    const provVals = valueRanges[5]?.values || [];
+    NUI_GS_STATE.provinceImpactRaw = provVals.map(r => r.slice(0, 8)).filter(r => r.some(c => String(c || '').trim() !== ''));
+    NUI_GS_STATE.provinceTeamDetailRaw = provVals.map(r => r.slice(9, 18)).filter(r => r.some(c => String(c || '').trim() !== ''));
+
+    const impMonthVals = valueRanges[6]?.values || [];
+    if (impMonthVals.length && typeof parseImpactSourceIndustryMonths === 'function') {
+      NUI_GS_STATE.impactMonths = parseImpactSourceIndustryMonths(impMonthVals);
+    }
+
+    const impOnlineVals = valueRanges[7]?.values || [];
+    const m1End = impOnlineVals.findIndex((r, idx) => idx > 1 && String(r[0] || '').toLowerCase().includes('tổng data năm'));
+    const splitIdx = m1End > 0 ? m1End : 7;
+    NUI_GS_STATE.impactOnlineMuc1 = impOnlineVals.slice(1, splitIdx).filter(r => r.some(c => String(c || '').trim() !== ''));
+    const m2Start = impOnlineVals.findIndex((r, idx) => idx >= splitIdx && String(r[0] || '').trim().toLowerCase() === 'tháng');
+    NUI_GS_STATE.impactOnlineMuc2 = m2Start >= 0
+      ? impOnlineVals.slice(m2Start).filter(r => r.some(c => String(c || '').trim() !== ''))
+      : impOnlineVals.slice(splitIdx + 1).filter(r => r.some(c => String(c || '').trim() !== ''));
+
+    const kkmVals = valueRanges[8]?.values || [];
+    const inactTitleIdx = kkmVals.findIndex((r, idx) => idx > 0 && String(r[0] || '').toLowerCase().includes('inactive'));
+    const inactHdrIdx = kkmVals.findIndex((r, idx) => idx > 0 && String(r[0] || '').trim().toLowerCase() === 'approval_month');
+    const careSplitIdx = inactTitleIdx > 0 ? inactTitleIdx : (inactHdrIdx > 0 ? inactHdrIdx : 6);
+    NUI_GS_STATE.khachKyMoiCareRaw = kkmVals.slice(0, careSplitIdx).filter(r => r.some(c => String(c || '').trim() !== ''));
+    NUI_GS_STATE.khachKyMoiInactiveTitle = inactTitleIdx >= 0 ? String(kkmVals[inactTitleIdx]?.[0] || '').trim() : '';
+    NUI_GS_STATE.khachKyMoiInactiveRaw = inactHdrIdx >= 0
+      ? kkmVals.slice(inactHdrIdx).filter(r => r.some(c => String(c || '').trim() !== ''))
+      : null;
+
+    NUI_GS_STATE.loaded = true;
+    NUI_GS_STATE.error = '';
+    NUI_GS_STATE.source = source;
+    NUI_GS_STATE.timeStr = timeStr;
+
+    if (typeof BAOCAOSC_STATE !== 'undefined') {
+      if (NUI_GS_STATE.headcountRegionRaw) BAOCAOSC_STATE.headcountRegion = NUI_GS_STATE.headcountRegionRaw;
+      if (NUI_GS_STATE.headcountProvinceRaw) BAOCAOSC_STATE.headcountProvince = NUI_GS_STATE.headcountProvinceRaw;
+      if (NUI_GS_STATE.activeRateRaw) BAOCAOSC_STATE.activeRate = NUI_GS_STATE.activeRateRaw;
+      if (NUI_GS_STATE.khachKyMoiCareRaw) BAOCAOSC_STATE.careRate = NUI_GS_STATE.khachKyMoiCareRaw;
+      if (NUI_GS_STATE.provinceImpactRaw) BAOCAOSC_STATE.provinceImpact = NUI_GS_STATE.provinceImpactRaw;
+      if (NUI_GS_STATE.impactMonths) BAOCAOSC_STATE.impactMonths = NUI_GS_STATE.impactMonths;
+    }
+    if (typeof IMPACT_ONLINE_STATE !== 'undefined') {
+      if (NUI_GS_STATE.impactOnlineMuc1) IMPACT_ONLINE_STATE.muc1 = NUI_GS_STATE.impactOnlineMuc1;
+      if (NUI_GS_STATE.impactOnlineMuc2) IMPACT_ONLINE_STATE.muc2 = NUI_GS_STATE.impactOnlineMuc2;
+    }
+  }
+
+  async function fetchNuiFromGoogleService(isRetry = false) {
+    if (typeof getGoogleServiceAccountToken !== 'function') {
+      throw new Error('Không tìm thấy module google_sheets_service.js');
+    }
+    const token = await getGoogleServiceAccountToken(isRetry);
+    const url = new URL(`https://sheets.googleapis.com/v4/spreadsheets/${MAIN_SPREADSHEET_ID}/values:batchGet`);
+    NUI_RANGES.forEach(r => url.searchParams.append('ranges', r));
+
+    const res = await fetch(url.toString(), { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!res.ok) {
+      if ((res.status === 401 || res.status === 403) && !isRetry && typeof _clearGoogleBotSessionCache === 'function') {
+        _clearGoogleBotSessionCache();
+        return fetchNuiFromGoogleService(true);
+      }
+      const errText = await res.text();
+      throw new Error(`Google Sheets API HTTP ${res.status}: ${errText}`);
+    }
+    return res.json();
+  }
+
+  let _nuiFetchPromise = null;
+
+  async function loadNewUiGoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_GS_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_GS);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.valueRanges)) {
+          applyNuiValueRanges(cached.valueRanges, 'cache', cached.timeStr || '');
+          updateSyncBadge(`Bộ nhớ đệm (${cached.timeStr || 'vừa xong'}) · Đang đồng bộ…`, 'load');
+          renderActiveNewUiTab();
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiFetchPromise) return _nuiFetchPromise;
+    NUI_GS_STATE.loading = true;
+    updateSyncBadge('Đang đọc Google Sheets (Service Account)…', 'load');
+
+    _nuiFetchPromise = (async () => {
+      try {
+        const json = await fetchNuiFromGoogleService(false);
+        if (!json || !Array.isArray(json.valueRanges)) {
+          throw new Error('Phản hồi Google Sheets API không hợp lệ.');
+        }
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+        applyNuiValueRanges(json.valueRanges, 'live', timeStr);
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_GS);
+        } catch (e) {}
+
+        updateSyncBadge(`Google Sheets API · ${timeStr}`, 'live');
+        renderActiveNewUiTab();
+        if (forceReload && typeof showToast === 'function') {
+          showToast('Đã đồng bộ toàn bộ Google Sheets qua Service Account!', true);
+        }
+      } catch (err) {
+        console.error('[New Dashboard Google Service Error]:', err);
+        NUI_GS_STATE.error = err.message || 'Lỗi đọc Google Sheets';
+        updateSyncBadge(NUI_GS_STATE.loaded ? `Dữ liệu đệm (${NUI_GS_STATE.timeStr})` : 'Lỗi Service Account', NUI_GS_STATE.loaded ? 'live' : 'err');
+        renderActiveNewUiTab();
+        if (forceReload && typeof showToast === 'function') {
+          showToast('Lỗi đồng bộ Google Sheets: ' + NUI_GS_STATE.error, false);
+        }
+      } finally {
+        NUI_GS_STATE.loading = false;
+        _nuiFetchPromise = null;
+      }
+    })();
+
+    return _nuiFetchPromise;
+  }
+
+  function updateSyncBadge(text, state) {
+    const el = $('nuiSyncBadge');
+    if (!el) return;
+    el.textContent = (state === 'live' ? '⚡ ' : (state === 'err' ? '⚠️ ' : '⏳ ')) + text;
+    el.className = 'nui-sync-pill ' + (state === 'live' ? 'is-live' : (state === 'err' ? 'is-err' : 'is-load'));
+  }
+
+  /* ========================================================================
+     2. DỮ LIỆU HIỆU SUẤT OFFLINE (Thang 11 + Thang 12 qua Service Account + Snapshot)
+        Áp dụng Rule_ChamCong_va_Tinh_TB_ATC_Ngay & KHÔNG tính data của Coacher
+     ======================================================================== */
+  function applyOfflineDataset(headers, dataRows, source, timeStr) {
+    if (!Array.isArray(headers) || !headers.length || !Array.isArray(dataRows)) return false;
+    if (typeof normalize !== 'function' || typeof buildDays !== 'function') return false;
+
+    ALL_HEADERS = headers;
+    window.RAW = dataRows;
+    const recs = normalize(headers, dataRows, { excludeCoacher: true });
+    window.ALL_RECS = recs;
+    DAYS = buildDays(recs);
+
+    SCS = {};
+    DAYS.forEach(d => { if (!SCS[d.sc]) SCS[d.sc] = scMeta(d.sc); });
+    COACHES = [...new Set(DAYS.map(d => d.coach))].sort((a, b) => a.localeCompare(b, 'vi'));
+    COACHES.forEach((c, i) => COLOR[c] = PALETTE[i % PALETTE.length]);
+    DATES = [...new Set(DAYS.map(d => d.d))].sort();
+    const rawMonths = [...new Set(DATES.map(d => d.slice(0, 7)))];
+    MONTHS = rawMonths.sort().reverse();
+
+    S.coach.clear();
+    COACHES.forEach(c => S.coach.add(c));
+
+    if (!NUI_STATE.tab2UserFiltered || !S.month || (S.month !== 'all' && !MONTHS.includes(S.month))) {
+      const defM = typeof getDefaultMonth === 'function' ? getDefaultMonth() : '';
+      S.month = MONTHS.includes(defM) ? defM : (MONTHS[0] || 'all');
+      if (S.month !== 'all') {
+        const md = DATES.filter(d => d.startsWith(S.month));
+        if (md.length) { S.from = md[0]; S.to = md[md.length - 1]; }
+      } else {
+        S.from = DATES[0] || '';
+        S.to = DATES[DATES.length - 1] || '';
+      }
+    } else if (S.month !== 'all') {
+      const md = DATES.filter(d => d.startsWith(S.month));
+      if (md.length) {
+        if (!S.from || S.from < md[0]) S.from = md[0];
+        if (!S.to || S.to < md[md.length - 1]) S.to = md[md.length - 1];
+      }
+    } else if (DATES.length) {
+      if (!S.from) S.from = DATES[0];
+      if (!S.to || S.to < DATES[DATES.length - 1]) S.to = DATES[DATES.length - 1];
+    }
+
+    NUI_OFFLINE_EFF_STATE.loaded = (source === 'live' || source === 'cache');
+    NUI_OFFLINE_EFF_STATE.error = '';
+    NUI_OFFLINE_EFF_STATE.source = source;
+    NUI_OFFLINE_EFF_STATE.timeStr = timeStr || '';
+    NUI_OFFLINE_EFF_STATE.rowCount = recs.length;
+    NUI_OFFLINE_EFF_STATE.excludedCoacherCount = window._lastExcludedCoacherCount || 0;
+    return true;
+  }
+
+  function mergeOfflineSheetRanges(valueRanges) {
+    if (!Array.isArray(valueRanges) || !valueRanges.length) return null;
+    let baseHeaders = null;
+    const mergedRows = [];
+
+    for (const vr of valueRanges) {
+      const vals = vr && Array.isArray(vr.values) ? vr.values : [];
+      if (vals.length < 2) continue;
+      const hdr = vals[0].map(c => String(c || '').trim());
+      if (!baseHeaders) {
+        baseHeaders = hdr;
+        for (let i = 1; i < vals.length; i++) mergedRows.push(vals[i]);
+      } else {
+        const idxMap = baseHeaders.map(col => hdr.indexOf(col));
+        for (let i = 1; i < vals.length; i++) {
+          const r = vals[i];
+          mergedRows.push(idxMap.map(idx => (idx >= 0 && idx < r.length ? r[idx] : '')));
+        }
+      }
+    }
+
+    if (!baseHeaders) return null;
+    return { headers: baseHeaders, rows: mergedRows };
+  }
+
+  async function fetchOfflineEffFromGoogleService(isRetry = false) {
+    if (typeof getGoogleServiceAccountToken !== 'function') {
+      throw new Error('Không tìm thấy module google_sheets_service.js');
+    }
+    const token = await getGoogleServiceAccountToken(isRetry);
+    const url = new URL(`https://sheets.googleapis.com/v4/spreadsheets/${OFFLINE_EFF_SPREADSHEET_ID}/values:batchGet`);
+    OFFLINE_EFF_RANGES.forEach(r => url.searchParams.append('ranges', r));
+
+    const res = await fetch(url.toString(), { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!res.ok) {
+      if ((res.status === 401 || res.status === 403) && !isRetry && typeof _clearGoogleBotSessionCache === 'function') {
+        _clearGoogleBotSessionCache();
+        return fetchOfflineEffFromGoogleService(true);
+      }
+      const errText = await res.text();
+      throw new Error(`Google Sheets API HTTP ${res.status}: ${errText}`);
+    }
+    return res.json();
+  }
+
+  let _nuiOfflineEffPromise = null;
+
+  async function loadOfflineEffGoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_OFFLINE_EFF_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_OFFLINE_EFF);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.valueRanges)) {
+          const merged = mergeOfflineSheetRanges(cached.valueRanges);
+          if (merged && applyOfflineDataset(merged.headers, merged.rows, 'cache', cached.timeStr || '')) {
+            if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiOfflineEffPromise) return _nuiOfflineEffPromise;
+    NUI_OFFLINE_EFF_STATE.loading = true;
+    if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+
+    _nuiOfflineEffPromise = (async () => {
+      try {
+        const json = await fetchOfflineEffFromGoogleService(false);
+        if (!json || !Array.isArray(json.valueRanges)) {
+          throw new Error('Phản hồi Google Sheets Hiệu suất Offline không hợp lệ.');
+        }
+        const merged = mergeOfflineSheetRanges(json.valueRanges);
+        if (!merged) {
+          throw new Error('Không đọc được dữ liệu từ sheet Thang 11 & Thang 12.');
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+        applyOfflineDataset(merged.headers, merged.rows, 'live', timeStr);
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_OFFLINE_EFF);
+        } catch (e) {}
+
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } catch (err) {
+        console.error('[Tab 2 Offline Eff Error]:', err);
+        NUI_OFFLINE_EFF_STATE.error = err.message || 'Lỗi đọc sheet Thang 11 & Thang 12';
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } finally {
+        NUI_OFFLINE_EFF_STATE.loading = false;
+        _nuiOfflineEffPromise = null;
+      }
+    })();
+
+    return _nuiOfflineEffPromise;
+  }
+
+  function initOfflineSnapshotLocally() {
+    if (Array.isArray(DAYS) && DAYS.length > 0) return;
+    if (!window.SNAPSHOT || typeof normalize !== 'function' || typeof buildDays !== 'function') return;
+    try {
+      applyOfflineDataset(window.SNAPSHOT.headers, window.SNAPSHOT.data, 'snapshot', window.SNAPSHOT.fetchedAt || '');
+    } catch (e) {
+      console.warn('Snapshot local init skipped:', e);
+    }
+  }
+
+  /* ========================================================================
+     2B. KIỂM SOÁT ONLINE CỦA TIẾN (Sheet: Chấm call - gid=132735343)
+     ======================================================================== */
+  async function fetchGoogleSheetsBatchGet(spreadsheetId, ranges, isRetry = false) {
+    if (typeof getGoogleServiceAccountToken !== 'function') {
+      throw new Error('Không tìm thấy module google_sheets_service.js');
+    }
+    const token = await getGoogleServiceAccountToken(isRetry);
+    const url = new URL(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet`);
+    ranges.forEach(r => url.searchParams.append('ranges', r));
+
+    const res = await fetch(url.toString(), { headers: { 'Authorization': 'Bearer ' + token } });
+    if (!res.ok) {
+      if ((res.status === 401 || res.status === 403) && !isRetry && typeof _clearGoogleBotSessionCache === 'function') {
+        _clearGoogleBotSessionCache();
+        return fetchGoogleSheetsBatchGet(spreadsheetId, ranges, true);
+      }
+      const errText = await res.text();
+      throw new Error(`Google Sheets API HTTP ${res.status}: ${errText}`);
+    }
+    return res.json();
+  }
+
+  function parseTienSheetDate(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return { ym: '', ymd: '', display: '' };
+
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (iso) {
+      const y = iso[1], m = iso[2].padStart(2, '0'), d = iso[3].padStart(2, '0');
+      return { ym: `${y}-${m}`, ymd: `${y}-${m}-${d}`, display: `${d}/${m}/${y}` };
+    }
+
+    const slash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (slash) {
+      const p1 = parseInt(slash[1], 10);
+      const p2 = parseInt(slash[2], 10);
+      const y = slash[3];
+      const m = String(p1 > 12 ? p2 : p1).padStart(2, '0');
+      const d = String(p1 > 12 ? p1 : p2).padStart(2, '0');
+      return { ym: `${y}-${m}`, ymd: `${y}-${m}-${d}`, display: `${d}/${m}/${y}` };
+    }
+
+    return { ym: '', ymd: s, display: s };
+  }
+
+  function parseTienChamCallRows(rows) {
+    if (!Array.isArray(rows) || rows.length < 2) return [];
+    const header = (rows[0] || []).map(c => String(c || '').trim().toLowerCase());
+    const findCol = (needle, defIdx) => {
+      const idx = header.findIndex(h => h.includes(needle));
+      return idx >= 0 ? idx : defIdx;
+    };
+
+    const cTs = findCol('timestamp', 0);
+    const cSc = findCol('nhân sự', 1);
+    const cRet = findCol('retailer id', 2);
+    const cAct = findCol('thời gian tạo activity', 3);
+    const cBonus = findCol('điểm cộng', 10);
+    const cNote = findCol('nhận xét', 11);
+    const cPhone = findCol('số liên hệ', 12);
+    const cFeedback = findCol('góp ý', 13);
+    const cEval = findCol('đánh giá', 14);
+    const errCols = [4, 5, 6, 7, 8, 9];
+
+    const out = [];
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const scFull = String(r[cSc] || '').trim();
+      if (!scFull) continue;
+
+      const meta = typeof scMeta === 'function' ? scMeta(scFull) : { name: scFull, ma: '' };
+      const actRaw = String(r[cAct] || '').trim();
+      const tsRaw = String(r[cTs] || '').trim();
+      const actDate = parseTienSheetDate(actRaw || tsRaw);
+      const tsDate = parseTienSheetDate(tsRaw);
+
+      const errs = [];
+      for (const ci of errCols) {
+        const val = String(r[ci] || '').trim();
+        if (!val) continue;
+        if (/^(đạt|tốt)(\s*-.*)?$/i.test(val)) continue;
+        errs.push(val);
+      }
+
+      const evalStr = String(r[cEval] || '').trim();
+      const evalNum = parseFloat(evalStr.replace(',', '.'));
+      const rating = (!isNaN(evalNum) && evalNum > 0) ? evalNum : 0;
+
+      const note = String(r[cNote] || '').trim();
+      const feedback = String(r[cFeedback] || '').trim();
+      const bonus = String(r[cBonus] || '').trim();
+      const retailerId = String(r[cRet] || '').trim();
+      const phone = String(r[cPhone] || '').trim();
+
+      out.push({
+        rowNum: i + 1,
+        scFull,
+        scName: meta.name || scFull,
+        scMa: meta.ma || '',
+        retailerId,
+        phone,
+        contactLabel: retailerId || phone || '–',
+        actRaw,
+        actYm: actDate.ym,
+        actYmd: actDate.ymd,
+        actDisplay: actDate.display || actRaw || '–',
+        tsDisplay: tsDate.display || tsRaw,
+        errors: errs,
+        bonus,
+        note,
+        feedback,
+        rating,
+        hasFeedbackOrErr: !!(feedback || errs.length)
+      });
+    }
+
+    out.sort((a, b) => (b.actYmd || '').localeCompare(a.actYmd || '') || (b.rowNum - a.rowNum));
+    return out;
+  }
+
+  function applyTienOnlineValueRanges(valueRanges, source, timeStr) {
+    const vals = Array.isArray(valueRanges) && valueRanges[0] && Array.isArray(valueRanges[0].values)
+      ? valueRanges[0].values
+      : [];
+    const recs = parseTienChamCallRows(vals);
+    NUI_TIEN_ONLINE_STATE.records = recs;
+    NUI_TIEN_ONLINE_STATE.loaded = true;
+    NUI_TIEN_ONLINE_STATE.error = '';
+    NUI_TIEN_ONLINE_STATE.source = source;
+    NUI_TIEN_ONLINE_STATE.timeStr = timeStr || '';
+    return recs;
+  }
+
+  let _nuiTienOnlinePromise = null;
+
+  async function loadTienOnlineGoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_TIEN_ONLINE_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_TIEN_ONLINE);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.valueRanges)) {
+          applyTienOnlineValueRanges(cached.valueRanges, 'cache', cached.timeStr || '');
+          if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiTienOnlinePromise) return _nuiTienOnlinePromise;
+    NUI_TIEN_ONLINE_STATE.loading = true;
+    if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+
+    _nuiTienOnlinePromise = (async () => {
+      try {
+        const json = await fetchGoogleSheetsBatchGet(TIEN_ONLINE_SPREADSHEET_ID, TIEN_ONLINE_RANGES, false);
+        if (!json || !Array.isArray(json.valueRanges)) {
+          throw new Error('Phản hồi Google Sheets Chấm call của Tiến không hợp lệ.');
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        applyTienOnlineValueRanges(json.valueRanges, 'live', timeStr);
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_TIEN_ONLINE);
+        } catch (e) {}
+
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } catch (err) {
+        console.error('[Tab 2 Tiến Online QC Error]:', err);
+        NUI_TIEN_ONLINE_STATE.error = err.message || 'Lỗi đọc sheet Chấm call của Tiến';
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } finally {
+        NUI_TIEN_ONLINE_STATE.loading = false;
+        _nuiTienOnlinePromise = null;
+      }
+    })();
+
+    return _nuiTienOnlinePromise;
+  }
+
+  /* ========================================================================
+     2C. DATA TỒN ONLINE & OFFLINE (Sheet: Data tồn offline & Data tồn online)
+     ======================================================================== */
+  function parseDataTonDateTimeMs(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    let m = s.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+    if (m) {
+      const y = parseInt(m[1], 10);
+      const mo = parseInt(m[2], 10) - 1;
+      const d = parseInt(m[3], 10);
+      let hr = parseInt(m[4], 10);
+      const mi = parseInt(m[5], 10);
+      const sec = parseInt(m[6] || '0', 10);
+      const ap = (m[7] || '').toUpperCase();
+      if (ap === 'PM' && hr < 12) hr += 12;
+      if (ap === 'AM' && hr === 12) hr = 0;
+      return new Date(y, mo, d, hr, mi, sec).getTime();
+    }
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      return new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)).getTime();
+    }
+    const t = Date.parse(s);
+    return isNaN(t) ? null : t;
+  }
+
+  function parseDataTonTab2Rows(rows, channel) {
+    if (!Array.isArray(rows) || rows.length < 2) return [];
+    const header = (rows[0] || []).map(c => String(c || '').trim().toLowerCase());
+    const col = (name, defIdx) => {
+      const idx = header.findIndex(h => h === name || h.includes(name));
+      return idx >= 0 ? idx : defIdx;
+    };
+
+    const iRet = col('retailer id', 0);
+    const iCreated = col('thời gian tạo', channel === 'offline' ? 3 : 1);
+    const iIndustry = col('ngành hàng', channel === 'offline' ? 4 : 2);
+    const iProduct = col('product', channel === 'offline' ? 14 : 3);
+    const iSource = col('nguồn data', channel === 'offline' ? 1 : 5);
+    const iProv = col('tỉnh/thành phố', 7);
+    const iAddr = col('địa điểm', channel === 'offline' ? 5 : 9);
+    const iOwner = col('người xử lý', channel === 'offline' ? 18 : 11);
+    const iStatus = col('tình trạng xử lý', channel === 'offline' ? 19 : 12);
+    const iActive = channel === 'online' ? col('active status', 4) : -1;
+    const iPriority = channel === 'online' ? col('độ ưu tiên', 6) : -1;
+    const iJob = channel === 'online' ? col('loại công việc', 10) : -1;
+    const iPkg = channel === 'offline' ? col('gói hợp đồng', 11) : -1;
+
+    const out = [];
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const retailerId = String(r[iRet] || '').trim();
+      if (!retailerId || retailerId.startsWith('#')) continue;
+
+      const createdRaw = String(r[iCreated] || '').trim();
+      const createdMs = parseDataTonDateTimeMs(createdRaw);
+      const ymMatch = createdRaw.match(/^(\d{4}-\d{2})/);
+      const createdYm = ymMatch ? ymMatch[1] : '';
+
+      let product = String(r[iProduct] || '').trim();
+      if (/^fnb$/i.test(product)) product = 'FnB';
+      else if (/^retail$/i.test(product)) product = 'Retail';
+      else if (/^booking$/i.test(product)) product = 'Booking';
+      else if (!product) product = '(Khác)';
+
+      const ownerFull = String(r[iOwner] || '').trim() || '(Chưa phân công)';
+      const isPoolOffline = channel === 'offline' && /chăm sóc khách hàng hỗ trợ trực tiếp/i.test(ownerFull);
+      const isPoolOnline = channel === 'online' && /chăm sóc khách hàng/i.test(ownerFull);
+      const isPool = isPoolOffline || isPoolOnline;
+      const ownerName = isPool
+        ? ownerFull
+        : (typeof scMeta === 'function' ? scMeta(ownerFull).name : ownerFull);
+
+      out.push({
+        channel,
+        retailerId,
+        createdRaw,
+        createdMs,
+        createdYm,
+        industry: String(r[iIndustry] || '').trim() || '–',
+        product,
+        source: String(r[iSource] || '').trim() || '(Trống)',
+        province: String(r[iProv] || '').trim() || '(Chưa rõ tỉnh)',
+        address: String(r[iAddr] || '').trim(),
+        ownerFull,
+        ownerName,
+        isPool,
+        isPoolOffline,
+        isPoolOnline,
+        status: String(r[iStatus] || '').trim() || 'Chưa làm',
+        activeStatus: iActive >= 0 ? String(r[iActive] || '').trim() : '',
+        priority: iPriority >= 0 ? String(r[iPriority] || '').trim() : '',
+        jobType: iJob >= 0 ? (String(r[iJob] || '').trim() || '(Khác)') : '',
+        pkg: iPkg >= 0 ? String(r[iPkg] || '').trim() : ''
+      });
+    }
+
+    out.sort((a, b) => (b.createdRaw || '').localeCompare(a.createdRaw || ''));
+    return out;
+  }
+
+  function applyDataTonTab2ValueRanges(valueRanges, source, timeStr) {
+    if (!Array.isArray(valueRanges)) return;
+    NUI_DATATON_STATE.offline = parseDataTonTab2Rows(valueRanges[0]?.values || [], 'offline');
+    NUI_DATATON_STATE.online = parseDataTonTab2Rows(valueRanges[1]?.values || [], 'online');
+    NUI_DATATON_STATE.loaded = true;
+    NUI_DATATON_STATE.error = '';
+    NUI_DATATON_STATE.source = source;
+    NUI_DATATON_STATE.timeStr = timeStr || '';
+  }
+
+  let _nuiDataTonPromise = null;
+
+  async function loadDataTonTab2GoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_DATATON_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_DATATON_TAB2);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.valueRanges)) {
+          applyDataTonTab2ValueRanges(cached.valueRanges, 'cache', cached.timeStr || '');
+          if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiDataTonPromise) return _nuiDataTonPromise;
+    NUI_DATATON_STATE.loading = true;
+    if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+
+    _nuiDataTonPromise = (async () => {
+      try {
+        const json = await fetchGoogleSheetsBatchGet(OFFLINE_EFF_SPREADSHEET_ID, DATATON_TAB2_RANGES, false);
+        if (!json || !Array.isArray(json.valueRanges)) {
+          throw new Error('Phản hồi Google Sheets Data tồn không hợp lệ.');
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        applyDataTonTab2ValueRanges(json.valueRanges, 'live', timeStr);
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_DATATON_TAB2);
+        } catch (e) {}
+
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } catch (err) {
+        console.error('[Tab 2 Data Tồn Error]:', err);
+        NUI_DATATON_STATE.error = err.message || 'Lỗi đọc sheet Data tồn';
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } finally {
+        NUI_DATATON_STATE.loading = false;
+        _nuiDataTonPromise = null;
+      }
+    })();
+
+    return _nuiDataTonPromise;
+  }
+
+  /* ========================================================================
+     2D. MỤC TIÊU ONLINE & OFFLINE (Sheet: Sheet46 - gid=895115532)
+     ======================================================================== */
+  function parseMucTieuSheet46Blocks(rows) {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const blocks = [];
+    let current = null;
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const c0 = String(r[0] || '').trim();
+      const m = c0.match(/^MỤC\s+TIÊU\s+(OFFLINE|ONLINE)\s+THÁNG\s*(\d+)/i);
+      if (m) {
+        if (current) blocks.push(current);
+        current = {
+          channel: m[1].toLowerCase(),
+          monthNum: parseInt(m[2], 10),
+          title: c0,
+          headers: null,
+          rows: []
+        };
+        continue;
+      }
+      if (!current) continue;
+      if (!r.some(c => String(c || '').trim() !== '')) {
+        blocks.push(current);
+        current = null;
+        continue;
+      }
+      if (!current.headers) {
+        current.headers = r.map(c => String(c || '').trim());
+      } else {
+        current.rows.push(r);
+      }
+    }
+    if (current) blocks.push(current);
+    return blocks;
+  }
+
+  function applyMucTieuValueRanges(valueRanges, source, timeStr) {
+    const vals = Array.isArray(valueRanges) && valueRanges[0] && Array.isArray(valueRanges[0].values)
+      ? valueRanges[0].values
+      : [];
+    NUI_MUCTIEU_STATE.blocks = parseMucTieuSheet46Blocks(vals);
+    NUI_MUCTIEU_STATE.loaded = true;
+    NUI_MUCTIEU_STATE.error = '';
+    NUI_MUCTIEU_STATE.source = source;
+    NUI_MUCTIEU_STATE.timeStr = timeStr || '';
+  }
+
+  let _nuiMucTieuPromise = null;
+
+  async function loadMucTieuGoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_MUCTIEU_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_MUCTIEU);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.valueRanges)) {
+          applyMucTieuValueRanges(cached.valueRanges, 'cache', cached.timeStr || '');
+          if (NUI_STATE.activeTab === 'activemuctieu') scheduleNewUiRefresh();
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiMucTieuPromise) return _nuiMucTieuPromise;
+    NUI_MUCTIEU_STATE.loading = true;
+    if (NUI_STATE.activeTab === 'activemuctieu') scheduleNewUiRefresh();
+
+    _nuiMucTieuPromise = (async () => {
+      try {
+        const json = await fetchGoogleSheetsBatchGet(MUCTIEU_SPREADSHEET_ID, MUCTIEU_RANGES, false);
+        if (!json || !Array.isArray(json.valueRanges)) {
+          throw new Error('Phản hồi Google Sheets Mục tiêu không hợp lệ.');
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        applyMucTieuValueRanges(json.valueRanges, 'live', timeStr);
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_MUCTIEU);
+        } catch (e) {}
+
+        if (NUI_STATE.activeTab === 'activemuctieu') scheduleNewUiRefresh();
+      } catch (err) {
+        console.error('[Tab 4 Mục tiêu Error]:', err);
+        NUI_MUCTIEU_STATE.error = err.message || 'Lỗi đọc sheet Mục tiêu SC';
+        if (NUI_STATE.activeTab === 'activemuctieu') scheduleNewUiRefresh();
+      } finally {
+        NUI_MUCTIEU_STATE.loading = false;
+        _nuiMucTieuPromise = null;
+      }
+    })();
+
+    return _nuiMucTieuPromise;
+  }
+
+  /* ========================================================================
+     3. SIDEBAR NAVIGATION, HEADER & THEME
+     ======================================================================== */
+  function getActiveSubKey(tabId) {
+    if (tabId === 'hieusuat') return NUI_STATE.tab2Channel;
+    if (tabId === 'kpi') return NUI_STATE.tab3Channel;
+    if (tabId === 'activemuctieu') return NUI_STATE.tab4Section;
+    if (tabId === 'tieptrienkhai') return NUI_STATE.tab6Section;
+    return '';
+  }
+
+  function persistExpandedSidebarTabs() {
+    try {
+      localStorage.setItem(SIDEBAR_EXPANDED_KEY, JSON.stringify([...NUI_STATE.expandedTabs]));
+    } catch (e) {}
+  }
+
+  function buildSidebarDomOnce(nav) {
+    if (nav.dataset.built === '1') return;
+    nav.innerHTML = NUI_TABS.map(t => {
+      const hasSub = !!(t.subItems && t.subItems.length);
+      const subHtml = hasSub
+        ? `<div class="nui-sb-subwrap">
+            <div class="nui-sb-subwrap-inner">
+              <div class="nui-sb-sublist">
+                ${t.subItems.map(s => `
+                  <button type="button" class="nui-sb-subitem" data-nui-sub="${s.key}" onclick="nuiSelectSubItem('${t.id}', '${s.key}')">
+                    <span>${s.icon}</span>
+                    <span>${s.label}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          </div>`
+        : '';
+
+      const chevronHtml = hasSub
+        ? `<span role="button" tabindex="0" class="nui-sb-chevron" onclick="event.stopPropagation(); nuiToggleSidebarGroup('${t.id}')" title="Mở / Thu gọn mục con">▸</span>`
+        : '';
+
+      return `
+        <div class="nui-sb-group" data-nui-group="${t.id}">
+          <button type="button" class="nui-sb-item" data-nui-tab="${t.id}" onclick="nuiClickSidebarTab('${t.id}')" title="${t.num} · ${t.label}">
+            <span class="nui-sb-item-left">
+              <span class="nui-sb-icon">${t.icon}</span>
+              <span class="nui-sb-label">${t.label}</span>
+            </span>
+            <span class="nui-sb-right">
+              <span class="nui-sb-tag">${t.num}</span>
+              ${chevronHtml}
+            </span>
+          </button>
+          ${subHtml}
+        </div>
+      `;
+    }).join('');
+    nav.dataset.built = '1';
+  }
+
+  function renderSidebarNav() {
+    const nav = $('nuiSidebarNav');
+    if (!nav) return;
+    buildSidebarDomOnce(nav);
+
+    NUI_TABS.forEach(t => {
+      const groupEl = nav.querySelector(`.nui-sb-group[data-nui-group="${t.id}"]`);
+      if (!groupEl) return;
+      const isAct = NUI_STATE.activeTab === t.id;
+      const hasSub = !!(t.subItems && t.subItems.length);
+      const isOpen = hasSub && NUI_STATE.expandedTabs.has(t.id);
+      const subKey = getActiveSubKey(t.id);
+
+      groupEl.classList.toggle('is-open', isOpen);
+      const itemEl = groupEl.querySelector('.nui-sb-item');
+      if (itemEl) itemEl.classList.toggle('active', isAct);
+
+      if (hasSub) {
+        groupEl.querySelectorAll('.nui-sb-subitem').forEach(subEl => {
+          subEl.classList.toggle('active', subEl.dataset.nuiSub === subKey);
+        });
+      }
+    });
+
+    // Cập nhật Header Breadcrumb & Page Title
+    const curTab = NUI_TABS.find(t => t.id === NUI_STATE.activeTab) || NUI_TABS[0];
+    const activeSub = (curTab.subItems || []).find(s => s.key === getActiveSubKey(curTab.id));
+    const bc = $('nuiBreadcrumb');
+    const pt = $('nuiPageTitle');
+    if (bc) bc.textContent = `Báo Cáo Tổng Hợp SC / ${curTab.num}${activeSub ? ' / ' + activeSub.label : ''}`;
+    if (pt) pt.textContent = `${curTab.icon} ${curTab.label}`;
+  }
+
+  window.nuiToggleSidebarGroup = function (tabId) {
+    if (NUI_STATE.expandedTabs.has(tabId)) NUI_STATE.expandedTabs.delete(tabId);
+    else NUI_STATE.expandedTabs.add(tabId);
+    persistExpandedSidebarTabs();
+    renderSidebarNav();
+  };
+
+  window.nuiClickSidebarTab = function (tabId) {
+    const tab = NUI_TABS.find(t => t.id === tabId);
+    const hasSub = !!(tab && tab.subItems && tab.subItems.length);
+    if (NUI_STATE.activeTab === tabId) {
+      if (hasSub) nuiToggleSidebarGroup(tabId);
+      return;
+    }
+    if (hasSub && !NUI_STATE.expandedTabs.has(tabId)) {
+      NUI_STATE.expandedTabs.add(tabId);
+      persistExpandedSidebarTabs();
+    }
+    switchNewUiTab(tabId);
+  };
+
+  window.nuiSelectSubItem = function (tabId, subKey) {
+    if (tabId === 'hieusuat') {
+      if (NUI_STATE.tab2Channel !== subKey) resetDataTonSubFiltersState();
+      NUI_STATE.tab2Channel = subKey;
+    } else if (tabId === 'kpi') NUI_STATE.tab3Channel = subKey;
+    else if (tabId === 'activemuctieu') NUI_STATE.tab4Section = subKey;
+    else if (tabId === 'tieptrienkhai') NUI_STATE.tab6Section = subKey;
+    if (!NUI_STATE.expandedTabs.has(tabId)) {
+      NUI_STATE.expandedTabs.add(tabId);
+      persistExpandedSidebarTabs();
+    }
+    switchNewUiTab(tabId);
+    nuiToggleMobileMenu(false);
+  };
+
+  window.switchNewUiTab = function (tabId, shouldPersist = true) {
+    if (!NUI_TABS.some(t => t.id === tabId)) tabId = 'quanso';
+    NUI_STATE.activeTab = tabId;
+    if (shouldPersist) {
+      try {
+        localStorage.setItem(NEW_TAB_KEY, tabId);
+        if (window.location.hash !== '#' + tabId) history.replaceState(null, '', '#' + tabId);
+      } catch (e) {}
+    }
+
+    renderSidebarNav();
+
+    if (!NUI_GS_STATE.loaded && !NUI_GS_STATE.loading) loadNewUiGoogleSheets(false);
+    if (tabId === 'activemuctieu' && !NUI_MUCTIEU_STATE.loaded && !NUI_MUCTIEU_STATE.loading) {
+      loadMucTieuGoogleSheets(false);
+    }
+    if (tabId === 'tieptrienkhai' && typeof loadTiepTrienKhaiData === 'function' && (!TIEP_TRIEN_KHAI_STATE || !TIEP_TRIEN_KHAI_STATE.fnb)) {
+      loadTiepTrienKhaiData(false, true);
+    }
+    if (tabId === 'hieusuat') {
+      if (!NUI_OFFLINE_EFF_STATE.loaded && !NUI_OFFLINE_EFF_STATE.loading) loadOfflineEffGoogleSheets(false);
+      if (!NUI_TIEN_ONLINE_STATE.loaded && !NUI_TIEN_ONLINE_STATE.loading) loadTienOnlineGoogleSheets(false);
+      if (!NUI_DATATON_STATE.loaded && !NUI_DATATON_STATE.loading) loadDataTonTab2GoogleSheets(false);
+      if (typeof loadAtcOffline === 'function' && (!ATC_OFFLINE_STATE || (!ATC_OFFLINE_STATE.nam.length && !ATC_OFFLINE_STATE.bac.length))) {
+        loadAtcOffline(false, true);
+      }
+    }
+
+    renderActiveNewUiTab();
+    nuiToggleMobileMenu(false);
+  };
+
+  window.nuiToggleSidebarCollapse = function () {
+    const app = $('nuiApp');
+    const btn = $('nuiCollapseBtn');
+    if (!app) return;
+    const collapsed = app.classList.toggle('is-collapsed');
+    if (btn) btn.textContent = collapsed ? '▶' : '◀';
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch (e) {}
+    setTimeout(() => {
+      Object.values(NUI_STATE.charts).forEach(c => c && c.resize && c.resize());
+    }, 240);
+  };
+
+  window.nuiToggleMobileMenu = function (open) {
+    const app = $('nuiApp');
+    const bd = $('nuiMobileBackdrop');
+    if (app) app.classList.toggle('is-mobile-open', !!open);
+    if (bd) bd.classList.toggle('show', !!open);
+  };
+
+  window.nuiToggleTheme = function () {
+    if (typeof toggleTheme === 'function') toggleTheme();
+    const cur = document.body.getAttribute('data-theme') || 'dark';
+    const btn = $('nuiThemeBtn');
+    if (btn) btn.innerHTML = cur === 'dark' ? '🌙 Tối' : '☀️ Sáng';
+    renderActiveNewUiTab();
+  };
+
+  window.reloadAllFromNewUi = async function () {
+    const btn = $('nuiReloadBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const tasks = [loadNewUiGoogleSheets(true), loadOfflineEffGoogleSheets(true), loadTienOnlineGoogleSheets(true), loadDataTonTab2GoogleSheets(true), loadMucTieuGoogleSheets(true)];
+      if (typeof loadTiepTrienKhaiData === 'function') tasks.push(loadTiepTrienKhaiData(true, true));
+      if (typeof loadAtcOffline === 'function') tasks.push(loadAtcOffline(true, true));
+      await Promise.allSettled(tasks);
+      renderActiveNewUiTab();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  /* ========================================================================
+     4. TIỆN ÍCH RENDER & BIỂU ĐỒ
+     ======================================================================== */
+  function destroyNuiChart(id) {
+    if (NUI_STATE.charts[id]) {
+      try { NUI_STATE.charts[id].destroy(); } catch (e) {}
+      delete NUI_STATE.charts[id];
+    }
+  }
+
+  function formatNuiChartVal(val, chart, ds) {
+    if (val == null || isNaN(val)) return '';
+    const id = chart && chart.canvas ? chart.canvas.id : '';
+    if (id === 'nuiChartActiveRate' || id === 'nuiChartOnlineImpact') return `${Number(val).toFixed(1)}%`;
+    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv') return `${Math.round(val)}`;
+    if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
+    if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
+    return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(2)));
+  }
+
+  const nuiDataLabelsPlugin = {
+    id: 'nuiDataLabels',
+    afterDatasetsDraw(chart) {
+      const ctx = chart.ctx;
+      const isDark = document.body.getAttribute('data-theme') !== 'light';
+      const textColor = isDark ? '#f1f5f9' : '#0f172a';
+      const haloColor = isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+      const isHorizontal = chart.options && chart.options.indexAxis === 'y';
+      const placedBoxes = [];
+
+      ctx.save();
+      ctx.font = '700 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.5;
+
+      chart.data.datasets.forEach((ds, dsIdx) => {
+        if (!chart.isDatasetVisible(dsIdx)) return;
+        const meta = chart.getDatasetMeta(dsIdx);
+        if (!meta || !meta.data || !meta.data.length) return;
+
+        const isTargetLine = (ds.type === 'line' || chart.config.type === 'line') && Array.isArray(ds.borderDash) && ds.borderDash.length > 0;
+        const els = meta.data;
+
+        for (let i = 0; i < els.length; i++) {
+          // Với đường kẻ mục tiêu đứt nét, chỉ vẽ 1 nhãn ở điểm cuối cho gọn
+          if (isTargetLine && i !== els.length - 1) continue;
+          const rawVal = ds.data[i];
+          if (rawVal == null || rawVal === '' || isNaN(rawVal)) continue;
+
+          const el = els[i];
+          const isActiveKpiLine = isTargetLine && chart.canvas && chart.canvas.id === 'nuiChartActiveRate';
+          const label = isTargetLine
+            ? (isActiveKpiLine ? `${ds.label.split(' (')[0]}: ${formatNuiChartVal(rawVal, chart, ds)}` : `MT: ${formatNuiChartVal(rawVal, chart, ds)}`)
+            : formatNuiChartVal(rawVal, chart, ds);
+          if (!label) continue;
+
+          const w = ctx.measureText(label).width;
+          const h = 12;
+          let x = el.x;
+          let y = el.y;
+
+          if (isHorizontal) {
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            x = el.x + 6;
+            y = el.y;
+          } else if (isActiveKpiLine) {
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            x = el.x + 8;
+            y = el.y;
+          } else if (isTargetLine) {
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            x = el.x - 4;
+            y = el.y - 5;
+          } else {
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'bottom';
+            x = el.x;
+            y = el.y - 6;
+
+            // Tránh chồng chữ trên biểu đồ nhiều đường
+            const boxX = x - w / 2 - 2;
+            const overlaps = (candY) => placedBoxes.some(b =>
+              boxX < b.x2 && (boxX + w + 4) > b.x1 && (candY - h) < b.y2 && candY > b.y1
+            );
+            if (overlaps(y)) {
+              const belowY = el.y + h + 6;
+              if (!overlaps(belowY)) y = belowY;
+              else if (!overlaps(y - 13)) y = y - 13;
+            }
+            placedBoxes.push({ x1: boxX, x2: boxX + w + 4, y1: y - h, y2: y });
+          }
+
+          ctx.strokeStyle = haloColor;
+          ctx.fillStyle = isTargetLine ? (ds.borderColor || '#fb7185') : textColor;
+          ctx.strokeText(label, x, y);
+          ctx.fillText(label, x, y);
+        }
+      });
+
+      ctx.restore();
+    }
+  };
+
+  function makeNuiChart(canvasId, cfg) {
+    destroyNuiChart(canvasId);
+    const canvas = $(canvasId);
+    if (!canvas || !window.Chart) return null;
+
+    const opts = cfg.options = cfg.options || {};
+    const pad = opts.layout && opts.layout.padding ? opts.layout.padding : {};
+    const isHorizontal = opts.indexAxis === 'y';
+    opts.layout = {
+      ...opts.layout,
+      padding: {
+        top: Math.max(typeof pad === 'object' ? (pad.top || 0) : 0, isHorizontal ? 10 : 24),
+        right: Math.max(typeof pad === 'object' ? (pad.right || 0) : 0, isHorizontal ? 46 : 16),
+        bottom: typeof pad === 'object' ? (pad.bottom || 0) : 0,
+        left: typeof pad === 'object' ? (pad.left || 0) : 0
+      }
+    };
+
+    if (cfg.type === 'line' && cfg.data && Array.isArray(cfg.data.datasets)) {
+      cfg.data.datasets.forEach(ds => {
+        if (ds.pointRadius == null) ds.pointRadius = 3.5;
+        if (ds.pointHoverRadius == null) ds.pointHoverRadius = 5.5;
+      });
+    }
+
+    cfg.plugins = [...(cfg.plugins || []), nuiDataLabelsPlugin];
+    NUI_STATE.charts[canvasId] = new Chart(canvas, cfg);
+    return NUI_STATE.charts[canvasId];
+  }
+
+  function kpiCard(label, value, sub = '', accentColor = 'var(--nui-accent)', valueStyle = '') {
+    return `
+      <div class="nui-kpi-card" style="--nui-kpi-accent:${accentColor}">
+        <div class="nui-kpi-label"><span>${label}</span></div>
+        <div class="nui-kpi-val" style="${valueStyle}">${value}</div>
+        ${sub ? `<div class="nui-kpi-sub">${sub}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function missingDataCard(title, description, neededHint) {
+    return `
+      <div class="nui-missing-card">
+        <div class="nui-missing-left">
+          <div class="nui-missing-icon">📭</div>
+          <div>
+            <div class="nui-missing-title">${esc(title)}</div>
+            <div class="nui-missing-desc">${esc(description)}</div>
+            ${neededHint ? `<div class="nui-missing-desc" style="margin-top:4px"><b>Cần bổ sung:</b> ${esc(neededHint)}</div>` : ''}
+          </div>
+        </div>
+        <span class="nui-pill-tag missing">⚠️ Chưa có trong file Sheet</span>
+      </div>
+    `;
+  }
+
+  function loadingCard(msg = 'Đang đồng bộ dữ liệu từ Google Sheets (Service Account)…') {
+    return `<div class="nui-loading-card">⏳ ${esc(msg)}</div>`;
+  }
+
+  function parseVnNumber(val) {
+    if (val == null || val === '') return 0;
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    const s = String(val).trim();
+    if (!s || s === '-' || s === '–' || s.toUpperCase().includes('#DIV/0')) return 0;
+    let cleaned = s.replace(/%/g, '').trim();
+    if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) cleaned = cleaned.replace(/\./g, '');
+    else cleaned = cleaned.replace(/\./g, '').replace(/,/g, '.');
+    const n = parseFloat(cleaned);
+    return isNaN(n) ? 0 : n;
+  }
+
+  function parseVnPct(val) {
+    if (val == null || val === '') return null;
+    if (typeof val === 'number') return val <= 2 ? val * 100 : val;
+    const s = String(val).trim();
+    if (!s || s === '-' || s === '–' || s.toUpperCase().includes('#DIV/0')) return null;
+    const n = parseFloat(s.replace(/%/g, '').replace(/\./g, '').replace(/,/g, '.'));
+    return isNaN(n) ? null : n;
+  }
+
+  let _nuiRenderTimer = null;
+  function scheduleNewUiRefresh() {
+    clearTimeout(_nuiRenderTimer);
+    _nuiRenderTimer = setTimeout(() => renderActiveNewUiTab(), 60);
+  }
+
+  function renderActiveNewUiTab() {
+    const body = $('nuiTabBody');
+    if (!body) return;
+    renderSidebarNav();
+
+    const activeEl = document.activeElement;
+    const focusId = activeEl && activeEl.id && activeEl.id.startsWith('nuiInp_') ? activeEl.id : null;
+    const selStart = focusId && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+    const selEnd = focusId && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+
+    const t = NUI_STATE.activeTab;
+    if (t === 'quanso') renderTab1QuanSo(body);
+    else if (t === 'hieusuat') renderTab2HieuSuatChatLuong(body);
+    else if (t === 'kpi') renderTab3Kpi(body);
+    else if (t === 'activemuctieu') renderTab4ActiveMucTieuImpact(body);
+    else if (t === 'tieptrienkhai') renderTab6TiepTrienKhai(body);
+
+    if (focusId) {
+      const nextEl = $(focusId);
+      if (nextEl) {
+        nextEl.focus();
+        if (selStart !== null && typeof nextEl.setSelectionRange === 'function') {
+          try { nextEl.setSelectionRange(selStart, selEnd); } catch (e) {}
+        }
+      }
+    }
+  }
+
+  /* ========================================================================
+     TAB 1: QUÂN SỐ (Sheet: Quân số)
+     ======================================================================== */
+  function renderTab1QuanSo(body) {
+    const parsedRegion = NUI_GS_STATE.headcountRegionRaw && typeof normalizeHeadcountRegionData === 'function'
+      ? normalizeHeadcountRegionData(NUI_GS_STATE.headcountRegionRaw) : null;
+    const parsedProv = NUI_GS_STATE.headcountProvinceRaw && typeof normalizeHeadcountProvinceData === 'function'
+      ? normalizeHeadcountProvinceData(NUI_GS_STATE.headcountProvinceRaw) : null;
+
+    if (!parsedRegion && !parsedProv) {
+      body.innerHTML = loadingCard('Đang tải dữ liệu sheet "Quân số" qua Google Service Account…');
+      return;
+    }
+
+    let cardsHtml = '';
+    if (parsedRegion && parsedRegion.totalRow) {
+      const tot = parsedRegion.totalRow;
+      const mb = parsedRegion.regions.find(r => r.name.toLowerCase().includes('bắc'));
+      const mn = parsedRegion.regions.find(r => r.name.toLowerCase().includes('nam'));
+      cardsHtml = `
+        <div class="nui-kpi-grid">
+          ${kpiCard('👥 Tổng Quân Số Toàn Quốc', `${tot.total} nhân sự`, `Miền Bắc: <b>${mb ? mb.total : 0}</b> · Miền Nam: <b>${mn ? mn.total : 0}</b>`, '#8b5cf6')}
+          ${kpiCard('🏢 Lực Lượng OFFLINE', `${tot.offline} nhân sự`, `Tỷ trọng ${tot.total ? ((tot.offline / tot.total) * 100).toFixed(1) : 0}% (Bắc: ${mb ? mb.offline : 0} · Nam: ${mn ? mn.offline : 0})`, '#f59e0b')}
+          ${kpiCard('🌐 Lực Lượng ONLINE', `${tot.online} nhân sự`, `Tỷ trọng ${tot.total ? ((tot.online / tot.total) * 100).toFixed(1) : 0}% (Bắc: ${mb ? mb.online : 0} · Nam: ${mn ? mn.online : 0})`, '#0ea5e9')}
+          ${kpiCard('💻 Sale Phần Cứng & Quản Lý', `${tot.salePC + tot.manager} nhân sự`, `Sale PC: <b>${tot.salePC}</b> · Quản lý: <b>${tot.manager}</b> · Thử việc: <b>${tot.probation}</b>`, '#10b981')}
+        </div>
+      `;
+    }
+
+    let regionTblHtml = '';
+    if (parsedRegion) {
+      const rowsHtml = parsedRegion.regions.map((r, i) => `
+        <tr>
+          <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+          <td class="l" style="font-weight:800;color:var(--nui-tx-strong)">${esc(r.name)}</td>
+          <td style="text-align:center;color:var(--nui-online);font-weight:700">${r.online}</td>
+          <td style="text-align:center;color:var(--nui-offline);font-weight:700">${r.offline}</td>
+          <td style="text-align:center">${r.salePC}</td>
+          <td style="text-align:center">${r.manager}</td>
+          <td style="text-align:center;font-weight:800;color:var(--nui-tx-strong)">${r.total}</td>
+          <td style="text-align:center"><span class="nui-chip warn">${r.probation}</span></td>
+        </tr>
+      `).join('');
+      const tot = parsedRegion.totalRow;
+      const footHtml = tot ? `
+        <tfoot>
+          <tr>
+            <td style="text-align:center">∑</td>
+            <td class="l" style="color:var(--nui-accent)">TOÀN QUỐC</td>
+            <td style="text-align:center;color:var(--nui-online)">${tot.online}</td>
+            <td style="text-align:center;color:var(--nui-offline)">${tot.offline}</td>
+            <td style="text-align:center">${tot.salePC}</td>
+            <td style="text-align:center">${tot.manager}</td>
+            <td style="text-align:center">${tot.total}</td>
+            <td style="text-align:center">${tot.probation}</td>
+          </tr>
+        </tfoot>
+      ` : '';
+      regionTblHtml = `
+        <div class="nui-card">
+          <div class="nui-card-head">
+            <div>
+              <h3 class="nui-card-title">👥 Phân bổ Quân số theo Miền &amp; Vị trí</h3>
+              <div class="nui-card-sub">Nguồn: Sheet <b>Quân số</b> (Google Service Account)</div>
+            </div>
+            <button type="button" class="nui-btn-sm" onclick="exportHeadcountRegionCsv()">⬇ Xuất CSV</button>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">Miền</th><th>ONLINE</th><th>OFFLINE</th><th>Sale Phần Cứng</th><th>Quản Lý</th><th>Tổng Miền</th><th>Thử Việc</th></tr></thead>
+              <tbody>${rowsHtml}</tbody>${footHtml}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    let provTblHtml = '';
+    if (parsedProv) {
+      const q = (NUI_STATE.tab1ProvinceSearch || '').trim().toLowerCase();
+      let groups = parsedProv.groups || [];
+      if (q) {
+        groups = groups.filter(g => g.name.toLowerCase().includes(q) || (g.items || []).some(it => it.name.toLowerCase().includes(q)));
+      }
+      let bodyRows = '';
+      groups.forEach((g, idx) => {
+        const isCollapsed = NUI_STATE.tab1CollapsedClusters.has(g.hub);
+        const toggleBtn = g.isCluster
+          ? `<button type="button" class="nui-btn-sm" style="padding:1px 6px;margin-right:6px" onclick="nuiToggleCluster('${esc(g.hub)}')">${isCollapsed ? '▸' : '▾'}</button>`
+          : '';
+        bodyRows += `
+          <tr style="${g.isCluster ? 'background:rgba(56,189,248,0.05)' : ''}">
+            <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+            <td class="l" style="font-weight:700;color:var(--nui-tx-strong)">
+              ${toggleBtn}${esc(g.name)} ${g.isCluster ? `<span class="nui-chip info">${g.items.length} khu vực</span>` : ''}
+            </td>
+            <td style="text-align:center;font-weight:800;color:var(--nui-accent)">${g.count}</td>
+            <td style="text-align:center">
+              <div style="display:flex;align-items:center;gap:8px;justify-content:center">
+                <div style="width:80px;height:6px;background:rgba(148,163,184,0.18);border-radius:4px;overflow:hidden">
+                  <div style="width:${Math.min(100, g.pct)}%;height:100%;background:var(--nui-accent)"></div>
+                </div>
+                <span style="min-width:46px;text-align:right">${g.pct.toFixed(1)}%</span>
+              </div>
+            </td>
+          </tr>
+        `;
+        if (g.isCluster && !isCollapsed) {
+          (g.items || []).forEach(it => {
+            if (q && !it.name.toLowerCase().includes(q) && !g.name.toLowerCase().includes(q)) return;
+            bodyRows += `
+              <tr>
+                <td></td>
+                <td class="l" style="padding-left:34px;color:var(--nui-mut)">↳ ${esc(it.name)}</td>
+                <td style="text-align:center;font-weight:600">${it.count}</td>
+                <td style="text-align:center;color:var(--nui-mut)">${it.pct.toFixed(1)}%</td>
+              </tr>
+            `;
+          });
+        }
+      });
+
+      provTblHtml = `
+        <div class="nui-card">
+          <div class="nui-card-head">
+            <div>
+              <h3 class="nui-card-title">📍 Phân bổ Quân số theo Khu vực / Tỉnh thành</h3>
+              <div class="nui-card-sub">Tổng cộng: <b>${parsedProv.totalCount}</b> nhân sự tại ${parsedProv.groups.length} cụm / tỉnh thành</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <input id="nuiInp_tab1Prov" type="text" placeholder="🔍 Tìm khu vực..." value="${esc(NUI_STATE.tab1ProvinceSearch)}" oninput="nuiSetTab1Search(this.value)" style="width:170px;font-size:12px;padding:5px 10px">
+              <button type="button" class="nui-btn-sm" onclick="exportHeadcountProvinceCsv()">⬇ Xuất CSV</button>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">Khu vực / Tỉnh thành</th><th>Số lượng</th><th>Tỷ trọng</th></tr></thead>
+              <tbody>${bodyRows || '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu phù hợp</td></tr>'}</tbody>
+              <tfoot><tr><td style="text-align:center">∑</td><td class="l">TỔNG CỘNG</td><td style="text-align:center;color:var(--nui-accent)">${parsedProv.totalCount}</td><td style="text-align:center">100%</td></tr></tfoot>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        ${cardsHtml}
+        <div class="nui-grid-2">
+          ${regionTblHtml}
+          <div class="nui-card">
+            <div class="nui-card-head">
+              <div>
+                <h3 class="nui-card-title">📊 Biểu đồ Cơ cấu Quân số theo Miền</h3>
+                <div class="nui-card-sub">So sánh Online · Offline · Sale PC · Quản lý</div>
+              </div>
+            </div>
+            <div class="nui-chart-wrap"><canvas id="nuiChartHeadcount"></canvas></div>
+          </div>
+        </div>
+        ${provTblHtml}
+      </div>
+    `;
+
+    if (parsedRegion && parsedRegion.regions.length) {
+      makeNuiChart('nuiChartHeadcount', {
+        type: 'bar',
+        data: {
+          labels: parsedRegion.regions.map(r => r.name),
+          datasets: [
+            { label: 'OFFLINE', data: parsedRegion.regions.map(r => r.offline), backgroundColor: '#f59e0b', borderRadius: 6 },
+            { label: 'ONLINE', data: parsedRegion.regions.map(r => r.online), backgroundColor: '#0ea5e9', borderRadius: 6 },
+            { label: 'Sale Phần Cứng', data: parsedRegion.regions.map(r => r.salePC), backgroundColor: '#10b981', borderRadius: 6 },
+            { label: 'Quản lý', data: parsedRegion.regions.map(r => r.manager), backgroundColor: '#8b5cf6', borderRadius: 6 },
+            { label: 'Thử việc', data: parsedRegion.regions.map(r => r.probation), backgroundColor: '#ec4899', borderRadius: 6 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+      });
+    }
+  }
+
+  window.nuiSetTab1Search = function (v) { NUI_STATE.tab1ProvinceSearch = v || ''; renderActiveNewUiTab(); };
+  window.nuiToggleCluster = function (hub) {
+    if (NUI_STATE.tab1CollapsedClusters.has(hub)) NUI_STATE.tab1CollapsedClusters.delete(hub);
+    else NUI_STATE.tab1CollapsedClusters.add(hub);
+    renderActiveNewUiTab();
+  };
+
+  /* ========================================================================
+     TAB 2: HIỆU SUẤT & CHẤT LƯỢNG (Online & Offline)
+     ======================================================================== */
+  function renderTab2HieuSuatChatLuong(body) {
+    const validChannels = ['online', 'offline', 'dataton_online', 'dataton_offline'];
+    const ch = validChannels.includes(NUI_STATE.tab2Channel) ? NUI_STATE.tab2Channel : 'online';
+    NUI_STATE.tab2Channel = ch;
+
+    const subBar = `
+      <div class="nui-subbar">
+        <div class="nui-seg-group">
+          <button type="button" class="nui-seg-btn is-online${ch === 'online' ? ' active' : ''}" onclick="nuiSetTab2Channel('online')">🌐 Online (Hiệu suất &amp; Chất lượng)</button>
+          <button type="button" class="nui-seg-btn is-offline${ch === 'offline' ? ' active' : ''}" onclick="nuiSetTab2Channel('offline')">🏢 Offline (Hiệu suất &amp; Chất lượng)</button>
+          <button type="button" class="nui-seg-btn is-online${ch === 'dataton_online' ? ' active' : ''}" onclick="nuiSetTab2Channel('dataton_online')">📦 Data tồn Online</button>
+          <button type="button" class="nui-seg-btn is-offline${ch === 'dataton_offline' ? ' active' : ''}" onclick="nuiSetTab2Channel('dataton_offline')">📦 Data tồn Offline</button>
+        </div>
+        <div style="font-size:12px;color:var(--nui-mut)">Đọc trực tiếp qua Google Service Account</div>
+      </div>
+    `;
+
+    let content = '';
+    if (ch === 'online') content = buildTab2OnlineBlock();
+    else if (ch === 'offline') content = buildTab2OfflineBlock();
+    else if (ch === 'dataton_online') content = buildTab2DataTonBlock('online');
+    else content = buildTab2DataTonBlock('offline');
+
+    body.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">${subBar}${content}</div>`;
+
+    if (ch === 'online') drawTab2OnlineCharts();
+    else if (ch === 'offline') drawTab2OfflineCharts();
+    else if (ch === 'dataton_online') drawTab2DataTonCharts('online');
+    else drawTab2DataTonCharts('offline');
+  }
+
+  window.nuiSetTab2Channel = function (ch) {
+    const validChannels = ['online', 'offline', 'dataton_online', 'dataton_offline'];
+    const next = validChannels.includes(ch) ? ch : 'online';
+    if (NUI_STATE.tab2Channel !== next) resetDataTonSubFiltersState();
+    NUI_STATE.tab2Channel = next;
+    renderActiveNewUiTab();
+  };
+
+  function resetDataTonSubFiltersState() {
+    NUI_STATE.tab2DataTonMonth = 'all';
+    NUI_STATE.tab2DataTonProduct = 'all';
+    NUI_STATE.tab2DataTonOwner = 'all';
+    NUI_STATE.tab2DataTonJob = 'all';
+    NUI_STATE.tab2DataTonProvince = 'all';
+    NUI_STATE.tab2DataTonSource = 'all';
+    NUI_STATE.tab2DataTonPoolMode = 'all';
+    NUI_STATE.tab2DataTonQuery = '';
+    NUI_STATE.tab2DataTonShowAll = false;
+  }
+
+  function getDataTonAgeDays(r, nowMs) {
+    if (!r || r.createdMs == null) return null;
+    return Math.max(0, (nowMs - r.createdMs) / 86400000);
+  }
+
+  function getFilteredDataTonRows(channel, includeSubFilters = true) {
+    const srcList = channel === 'online' ? (NUI_DATATON_STATE.online || []) : (NUI_DATATON_STATE.offline || []);
+    const q = (NUI_STATE.tab2DataTonQuery || '').trim().toLowerCase();
+    const nowMs = Date.now();
+
+    const rows = srcList.filter(r => {
+      if (NUI_STATE.tab2DataTonMonth !== 'all' && r.createdYm !== NUI_STATE.tab2DataTonMonth) return false;
+      if (NUI_STATE.tab2DataTonProduct !== 'all' && r.product !== NUI_STATE.tab2DataTonProduct) return false;
+      if (includeSubFilters) {
+        if (NUI_STATE.tab2DataTonOwner !== 'all' && r.ownerFull !== NUI_STATE.tab2DataTonOwner) return false;
+        if (NUI_STATE.tab2DataTonJob !== 'all' && r.jobType !== NUI_STATE.tab2DataTonJob) return false;
+        if (NUI_STATE.tab2DataTonProvince !== 'all' && r.province !== NUI_STATE.tab2DataTonProvince) return false;
+        if (NUI_STATE.tab2DataTonSource !== 'all' && r.source !== NUI_STATE.tab2DataTonSource) return false;
+        if (NUI_STATE.tab2DataTonPoolMode === 'pool' && !r.isPoolOffline) return false;
+        if (NUI_STATE.tab2DataTonPoolMode === 'sla10') {
+          const age = getDataTonAgeDays(r, nowMs);
+          if (!r.isPoolOffline || age == null || age < 10) return false;
+        }
+      }
+      if (q) {
+        const hay = `${r.retailerId} ${r.ownerFull} ${r.province} ${r.industry} ${r.source} ${r.jobType} ${r.address}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return { rows, nowMs };
+  }
+
+  function summarizeDataTonByOwner(rows, isOnline, includePool = false) {
+    const map = new Map();
+    for (const r of rows) {
+      if (!includePool && r.isPool) continue;
+      if (includePool === 'only' && !r.isPool) continue;
+      let e = map.get(r.ownerFull);
+      if (!e) {
+        e = {
+          ownerFull: r.ownerFull,
+          ownerName: r.ownerName,
+          isPool: r.isPool,
+          total: 0,
+          fnb: 0,
+          retail: 0,
+          booking: 0,
+          inactive: 0,
+          active: 0,
+          highPrio: 0,
+          sources: {}
+        };
+        map.set(r.ownerFull, e);
+      }
+      e.total++;
+      if (r.product === 'FnB') e.fnb++;
+      else if (r.product === 'Retail') e.retail++;
+      else if (r.product === 'Booking') e.booking++;
+      if (isOnline) {
+        if (/inactive/i.test(r.activeStatus)) e.inactive++;
+        else if (/active/i.test(r.activeStatus)) e.active++;
+        if (/cao/i.test(r.priority)) e.highPrio++;
+      } else if (r.source && r.source !== '(Trống)') {
+        e.sources[r.source] = (e.sources[r.source] || 0) + 1;
+      }
+    }
+    return Array.from(map.values()).map(e => {
+      const topSrc = Object.entries(e.sources).sort((a, b) => b[1] - a[1])[0];
+      return { ...e, topSource: topSrc ? `${topSrc[0]} (${topSrc[1]})` : '–' };
+    }).sort((a, b) => b.total - a.total);
+  }
+
+  function summarizeDataTonByField(rows, fieldName, nowMs) {
+    const map = new Map();
+    for (const r of rows) {
+      const key = r[fieldName] || '(Trống)';
+      let e = map.get(key);
+      if (!e) {
+        e = { key, total: 0, pool: 0, sc: 0, fnb: 0, retail: 0, booking: 0, inactive: 0, highPrio: 0, maxAge: 0 };
+        map.set(key, e);
+      }
+      e.total++;
+      if (r.isPool) e.pool++;
+      else e.sc++;
+      if (r.product === 'FnB') e.fnb++;
+      else if (r.product === 'Retail') e.retail++;
+      else if (r.product === 'Booking') e.booking++;
+      if (/inactive/i.test(r.activeStatus)) e.inactive++;
+      if (/cao/i.test(r.priority)) e.highPrio++;
+      const age = getDataTonAgeDays(r, nowMs);
+      if (age != null && age > e.maxAge) e.maxAge = age;
+    }
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }
+
+  function buildTab2DataTonBlock(channel) {
+    const isOnline = channel === 'online';
+    const rawList = isOnline ? (NUI_DATATON_STATE.online || []) : (NUI_DATATON_STATE.offline || []);
+    if (!rawList.length) {
+      if (NUI_DATATON_STATE.loading || !NUI_DATATON_STATE.loaded) {
+        return loadingCard(`Đang tải dữ liệu Data tồn ${isOnline ? 'Online' : 'Offline'} qua Google Service Account…`);
+      }
+      return missingDataCard(
+        `Data tồn ${isOnline ? 'Online' : 'Offline'}`,
+        NUI_DATATON_STATE.error || `Chưa đọc được dữ liệu từ sheet Data tồn ${isOnline ? 'online' : 'offline'}.`,
+        'Kiểm tra quyền Service Account vào spreadsheet 11DE5jJZCeGppQhzXyLoMKy2bCLO9DnCqqOErBmIm6YU.'
+      );
+    }
+
+    const availMonths = [...new Set(rawList.map(r => r.createdYm).filter(Boolean))].sort((a, b) => b.localeCompare(a));
+    const availProducts = [...new Set(rawList.map(r => r.product).filter(Boolean))].sort();
+
+    const base = getFilteredDataTonRows(channel, false);
+    const detail = getFilteredDataTonRows(channel, true);
+    const nowMs = base.nowMs;
+    const baseRows = base.rows;
+
+    const monthOpts = '<option value="all">Tất cả tháng tạo</option>' +
+      availMonths.map(ym => `<option value="${esc(ym)}" ${NUI_STATE.tab2DataTonMonth === ym ? 'selected' : ''}>Tháng ${ym.slice(5)}/${ym.slice(0, 4)}</option>`).join('');
+    const prodOpts = '<option value="all">Tất cả Product</option>' +
+      availProducts.map(p => `<option value="${esc(p)}" ${NUI_STATE.tab2DataTonProduct === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
+
+    const activeSubChips = [];
+    if (NUI_STATE.tab2DataTonOwner !== 'all') activeSubChips.push(`Người xử lý: ${typeof scMeta === 'function' && !/chăm sóc/i.test(NUI_STATE.tab2DataTonOwner) ? scMeta(NUI_STATE.tab2DataTonOwner).name : NUI_STATE.tab2DataTonOwner}`);
+    if (NUI_STATE.tab2DataTonJob !== 'all') activeSubChips.push(`Loại CV: ${NUI_STATE.tab2DataTonJob}`);
+    if (NUI_STATE.tab2DataTonProvince !== 'all') activeSubChips.push(`Tỉnh: ${NUI_STATE.tab2DataTonProvince}`);
+    if (NUI_STATE.tab2DataTonSource !== 'all') activeSubChips.push(`Nguồn: ${NUI_STATE.tab2DataTonSource}`);
+    if (NUI_STATE.tab2DataTonPoolMode === 'pool') activeSubChips.push('Tồn treo ngoài (CSKH HTTT)');
+    if (NUI_STATE.tab2DataTonPoolMode === 'sla10') activeSubChips.push('Treo ngoài trễ SLA ≥ 10 ngày');
+
+    const filterBarHtml = `
+      <div class="nui-filter-row" style="justify-content:space-between">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+          <label>Tháng tạo: <select onchange="nuiSetDataTonFilter('month', this.value)">${monthOpts}</select></label>
+          <label>Product: <select onchange="nuiSetDataTonFilter('product', this.value)">${prodOpts}</select></label>
+          <input id="nuiInp_tab2DataTon" type="text" placeholder="🔍 Retailer ID, nhân sự, tỉnh, nguồn..." value="${esc(NUI_STATE.tab2DataTonQuery)}" oninput="nuiSetDataTonFilter('query', this.value)" style="width:240px;font-size:12px;padding:5px 9px">
+          ${activeSubChips.length ? `<button type="button" class="nui-btn-sm" onclick="nuiClearDataTonSubFilters()">✕ Bỏ lọc (${esc(activeSubChips.join(' · '))})</button>` : ''}
+        </div>
+        <button type="button" class="nui-btn-sm" onclick="nuiExportTab2DataTonCsv()">⬇ Xuất CSV</button>
+      </div>
+    `;
+
+    const maxDetail = NUI_STATE.tab2DataTonShowAll ? detail.rows.length : 50;
+    const detailRows = [...detail.rows].sort((a, b) => (b.createdRaw || '').localeCompare(a.createdRaw || '')).slice(0, maxDetail);
+
+    if (isOnline) {
+      const onScOwners = summarizeDataTonByOwner(baseRows, true, false);
+      const onPoolRegions = summarizeDataTonByOwner(baseRows, true, 'only');
+      const onJobs = summarizeDataTonByField(baseRows, 'jobType', nowMs);
+      const onPoolCount = baseRows.filter(r => r.isPoolOnline).length;
+      const onScCount = baseRows.length - onPoolCount;
+      const onInactive = baseRows.filter(r => /inactive/i.test(r.activeStatus)).length;
+      const onActive = baseRows.filter(r => /active/i.test(r.activeStatus)).length;
+      const onHighPrio = baseRows.filter(r => /cao/i.test(r.priority)).length;
+
+      return `
+        <div style="display:flex;flex-direction:column;gap:14px">
+          ${filterBarHtml}
+          <div class="nui-kpi-grid">
+            ${kpiCard('🌐 Tổng Data Tồn Online', n0(baseRows.length), `FnB: <b>${n0(baseRows.filter(r => r.product === 'FnB').length)}</b> · Retail: <b>${n0(baseRows.filter(r => r.product === 'Retail').length)}</b>`, '#0ea5e9', 'color:var(--nui-online)')}
+            ${kpiCard('👤 Tồn Theo Người Xử Lý', n0(onScCount), `${onScOwners.length} nhân sự SC Online đang giữ`, '#38bdf8')}
+            ${kpiCard('🌍 Treo Ngoài Theo Miền', n0(onPoolCount), `Miền Bắc &amp; Miền Nam chưa phân bổ SC`, '#f59e0b', 'color:var(--nui-warn)')}
+            ${kpiCard('🔥 Inactive &amp; Ưu Tiên Cao', `${n0(onInactive)} Inactive`, `Active: <b>${n0(onActive)}</b> · Ưu tiên Cao: <b style="color:var(--nui-bad)">${n0(onHighPrio)}</b>`, '#f43f5e')}
+          </div>
+
+          <div class="nui-channel-block online">
+            <div class="nui-channel-header">
+              <h3 class="nui-channel-title"><span>🌐 DATA TỒN ONLINE</span><span class="nui-pill-tag online">${n0(baseRows.length)} gian hàng</span></h3>
+              <span style="font-size:12px;color:var(--nui-mut)">SC đang giữ: <b>${n0(onScCount)}</b> · Treo ngoài theo miền: <b>${n0(onPoolCount)}</b></span>
+            </div>
+
+            <div class="nui-grid-2" style="margin-bottom:12px">
+              <div class="nui-card" style="background:var(--nui-surface-2)">
+                <div class="nui-card-head">
+                  <div>
+                    <h4 class="nui-card-title">📊 Biểu đồ Tồn Theo Người Xử Lý (SC Online)</h4>
+                    <div class="nui-card-sub">Không gồm treo ngoài miền Bắc / Nam</div>
+                  </div>
+                </div>
+                <div class="nui-chart-wrap" style="height:320px"><canvas id="nuiChartDataTonOnline"></canvas></div>
+              </div>
+
+              <div class="nui-card" style="background:var(--nui-surface-2)">
+                <div class="nui-card-head">
+                  <div>
+                    <h4 class="nui-card-title">👤 1. Tồn Theo Người Xử Lý (${onScOwners.length} SC)</h4>
+                    <div class="nui-card-sub">Bấm vào dòng để lọc danh sách chi tiết bên dưới</div>
+                  </div>
+                </div>
+                <div class="nui-table-wrap" style="max-height:320px">
+                  <table class="nui-table">
+                    <thead><tr><th>STT</th><th class="l">Người xử lý (SC)</th><th>Tổng tồn</th><th>Inactive</th><th>Active</th><th>Ưu tiên Cao</th><th>FnB</th><th>Retail</th></tr></thead>
+                    <tbody>
+                      ${onScOwners.map((o, idx) => {
+                        const isSel = NUI_STATE.tab2DataTonOwner === o.ownerFull;
+                        return `<tr data-owner="${esc(o.ownerFull)}" onclick="nuiToggleDataTonSubFilter('owner', this.dataset.owner)" style="cursor:pointer;${isSel ? 'background:rgba(56,189,248,0.14);' : ''}">
+                          <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                          <td class="l" style="font-weight:700">${esc(o.ownerName)}</td>
+                          <td style="text-align:center;font-weight:800;color:var(--nui-online)">${n0(o.total)}</td>
+                          <td style="text-align:center;color:var(--nui-bad);font-weight:700">${n0(o.inactive)}</td>
+                          <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(o.active)}</td>
+                          <td style="text-align:center;color:var(--nui-warn);font-weight:700">${n0(o.highPrio)}</td>
+                          <td style="text-align:center">${n0(o.fnb)}</td>
+                          <td style="text-align:center">${n0(o.retail)}</td>
+                        </tr>`;
+                      }).join('') || '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                    </tbody>
+                    ${onScOwners.length ? `<tfoot><tr>
+                      <td style="text-align:center">∑</td><td class="l">Tổng theo SC</td>
+                      <td style="text-align:center">${n0(onScOwners.reduce((s, x) => s + x.total, 0))}</td>
+                      <td style="text-align:center">${n0(onScOwners.reduce((s, x) => s + x.inactive, 0))}</td>
+                      <td style="text-align:center">${n0(onScOwners.reduce((s, x) => s + x.active, 0))}</td>
+                      <td style="text-align:center">${n0(onScOwners.reduce((s, x) => s + x.highPrio, 0))}</td>
+                      <td style="text-align:center">${n0(onScOwners.reduce((s, x) => s + x.fnb, 0))}</td>
+                      <td style="text-align:center">${n0(onScOwners.reduce((s, x) => s + x.retail, 0))}</td>
+                    </tr></tfoot>` : ''}
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="nui-grid-2">
+              <div class="nui-card" style="background:var(--nui-surface-2)">
+                <div class="nui-card-head">
+                  <div>
+                    <h4 class="nui-card-title">📌 2. Tồn Theo Loại Công Việc (${onJobs.length})</h4>
+                    <div class="nui-card-sub">Bấm vào dòng để lọc chi tiết</div>
+                  </div>
+                </div>
+                <div class="nui-table-wrap">
+                  <table class="nui-table">
+                    <thead><tr><th>STT</th><th class="l">Loại công việc</th><th>Số lượng</th><th>Tỷ trọng</th><th>Inactive</th><th>Ưu tiên Cao</th></tr></thead>
+                    <tbody>
+                      ${onJobs.map((j, idx) => {
+                        const isSel = NUI_STATE.tab2DataTonJob === j.key;
+                        const pct = baseRows.length ? (j.total * 100 / baseRows.length).toFixed(1) : '0.0';
+                        return `<tr data-val="${esc(j.key)}" onclick="nuiToggleDataTonSubFilter('job', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(56,189,248,0.14);' : ''}">
+                          <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                          <td class="l" style="font-weight:700">${esc(j.key)}</td>
+                          <td style="text-align:center;font-weight:800;color:var(--nui-online)">${n0(j.total)}</td>
+                          <td style="text-align:center">${pct}%</td>
+                          <td style="text-align:center;color:var(--nui-bad)">${n0(j.inactive)}</td>
+                          <td style="text-align:center;color:var(--nui-warn)">${n0(j.highPrio)}</td>
+                        </tr>`;
+                      }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="nui-card" style="background:var(--nui-surface-2)">
+                <div class="nui-card-head">
+                  <div>
+                    <h4 class="nui-card-title">🌍 3. Tồn Treo Ngoài Theo Miền</h4>
+                    <div class="nui-card-sub">Chăm sóc khách hàng SC Miền Bắc &amp; Miền Nam</div>
+                  </div>
+                </div>
+                <div class="nui-table-wrap">
+                  <table class="nui-table">
+                    <thead><tr><th>STT</th><th class="l">Miền / Pool</th><th>Tổng tồn</th><th>Tỷ trọng</th><th>Inactive</th><th>Active</th><th>Ưu tiên Cao</th></tr></thead>
+                    <tbody>
+                      ${onPoolRegions.map((p, idx) => {
+                        const isSel = NUI_STATE.tab2DataTonOwner === p.ownerFull;
+                        const pct = onPoolCount ? (p.total * 100 / onPoolCount).toFixed(1) : '0.0';
+                        return `<tr data-owner="${esc(p.ownerFull)}" onclick="nuiToggleDataTonSubFilter('owner', this.dataset.owner)" style="cursor:pointer;${isSel ? 'background:rgba(56,189,248,0.14);' : ''}">
+                          <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                          <td class="l" style="font-weight:700">${esc(p.ownerFull)}</td>
+                          <td style="text-align:center;font-weight:800;color:var(--nui-warn)">${n0(p.total)}</td>
+                          <td style="text-align:center">${pct}%</td>
+                          <td style="text-align:center;color:var(--nui-bad);font-weight:700">${n0(p.inactive)}</td>
+                          <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(p.active)}</td>
+                          <td style="text-align:center;color:var(--nui-warn)">${n0(p.highPrio)}</td>
+                        </tr>`;
+                      }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                    </tbody>
+                    ${onPoolRegions.length ? `<tfoot><tr>
+                      <td style="text-align:center">∑</td><td class="l">Tổng treo ngoài Online</td>
+                      <td style="text-align:center">${n0(onPoolCount)}</td>
+                      <td style="text-align:center">100%</td>
+                      <td style="text-align:center">${n0(onPoolRegions.reduce((s, x) => s + x.inactive, 0))}</td>
+                      <td style="text-align:center">${n0(onPoolRegions.reduce((s, x) => s + x.active, 0))}</td>
+                      <td style="text-align:center">${n0(onPoolRegions.reduce((s, x) => s + x.highPrio, 0))}</td>
+                    </tr></tfoot>` : ''}
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface-2)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">📋 Danh sách chi tiết Data tồn Online (${n0(detail.rows.length)} gian hàng)</h4>
+                <div class="nui-card-sub">Hiển thị ${n0(detailRows.length)}/${n0(detail.rows.length)} dòng mới nhất theo Thời gian tạo</div>
+              </div>
+              ${detail.rows.length > 50 ? `<button type="button" class="nui-btn-sm" onclick="nuiToggleDataTonShowAll()">${NUI_STATE.tab2DataTonShowAll ? 'Thu gọn 50 dòng' : `Xem tất cả (${n0(detail.rows.length)})`}</button>` : ''}
+            </div>
+            <div class="nui-table-wrap" style="max-height:420px">
+              <table class="nui-table">
+                <thead>
+                  <tr>
+                    <th>Retailer ID</th>
+                    <th>Thời gian tạo</th>
+                    <th>SLA</th>
+                    <th>Product</th>
+                    <th class="l">Ngành hàng</th>
+                    <th class="l">Loại công việc</th>
+                    <th class="l">Nguồn data</th>
+                    <th class="l">Người xử lý</th>
+                    <th>Active / Ưu tiên</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${detailRows.map(r => {
+                    const age = getDataTonAgeDays(r, nowMs);
+                    const ageHtml = age == null ? '–' : `<span style="color:var(--nui-mut)">${Math.floor(age)} ngày</span>`;
+                    const extra = [r.activeStatus, r.priority ? `Ưu tiên: ${r.priority}` : ''].filter(Boolean).join(' · ');
+                    return `<tr>
+                      <td style="text-align:center;font-weight:700">${esc(r.retailerId)}</td>
+                      <td style="text-align:center;white-space:nowrap">${esc(r.createdRaw)}</td>
+                      <td style="text-align:center;white-space:nowrap">${ageHtml}</td>
+                      <td style="text-align:center;font-weight:700">${esc(r.product)}</td>
+                      <td class="l">${esc(r.industry)}</td>
+                      <td class="l">${esc(r.jobType || '–')}</td>
+                      <td class="l">${esc(r.source)}</td>
+                      <td class="l" style="font-weight:600">${esc(r.ownerName)}</td>
+                      <td style="text-align:center;color:var(--nui-mut)">${esc(extra || '–')}</td>
+                    </tr>`;
+                  }).join('') || '<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu phù hợp</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // OFFLINE CHANNEL
+    const offScOwners = summarizeDataTonByOwner(baseRows, false, false);
+    const offProvs = summarizeDataTonByField(baseRows, 'province', nowMs);
+    const offSources = summarizeDataTonByField(baseRows, 'source', nowMs);
+    const offPoolRows = baseRows.filter(r => r.isPoolOffline);
+    const offPoolProvs = summarizeDataTonByField(offPoolRows, 'province', nowMs);
+    const offSla10Rows = offPoolRows.filter(r => {
+      const age = getDataTonAgeDays(r, nowMs);
+      return age != null && age >= 10;
+    });
+    const offSla10Provs = summarizeDataTonByField(offSla10Rows, 'province', nowMs);
+
+    return `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        ${filterBarHtml}
+        <div class="nui-kpi-grid">
+          ${kpiCard('🏢 Tổng Data Tồn Offline', n0(baseRows.length), `FnB: <b>${n0(baseRows.filter(r => r.product === 'FnB').length)}</b> · Retail: <b>${n0(baseRows.filter(r => r.product === 'Retail').length)}</b>`, '#f59e0b', 'color:var(--nui-offline)')}
+          ${kpiCard('👤 Tồn Theo SC Offline', n0(baseRows.length - offPoolRows.length), `${offScOwners.length} nhân sự SC đang giữ`, '#38bdf8')}
+          ${kpiCard('⏳ Tồn Treo Ngoài (CSKH HTTT)', n0(offPoolRows.length), `Phân bổ tại <b>${n0(offPoolProvs.length)}</b> tỉnh / thành phố`, '#fb923c', 'color:var(--nui-warn)')}
+          ${kpiCard('🚨 Treo Ngoài Trễ SLA (≥10 Ngày)', n0(offSla10Rows.length), `CSKH hỗ trợ trực tiếp · ${offPoolRows.length ? ((offSla10Rows.length * 100) / offPoolRows.length).toFixed(1) : '0.0'}% lượng treo ngoài`, '#f43f5e', 'color:var(--nui-bad)')}
+        </div>
+
+        <div class="nui-channel-block offline">
+          <div class="nui-channel-header">
+            <h3 class="nui-channel-title"><span>🏢 DATA TỒN OFFLINE</span><span class="nui-pill-tag offline">${n0(baseRows.length)} gian hàng</span></h3>
+            <span style="font-size:12px;color:var(--nui-mut)">Theo SC: <b>${n0(baseRows.length - offPoolRows.length)}</b> · Treo ngoài (CSKH HTTT): <b>${n0(offPoolRows.length)}</b> · Trễ SLA ≥10 ngày: <b style="color:var(--nui-bad)">${n0(offSla10Rows.length)}</b></span>
+          </div>
+
+          <div class="nui-grid-2" style="margin-bottom:12px">
+            <div class="nui-card" style="background:var(--nui-surface-2)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📊 Biểu đồ Tồn Theo Người Xử Lý (SC Offline)</h4>
+                  <div class="nui-card-sub">Top 14 SC Offline (không gồm CSKH hỗ trợ trực tiếp)</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:330px"><canvas id="nuiChartDataTonOfflineOwner"></canvas></div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface-2)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">👤 1. Tồn Theo Người Xử Lý (${offScOwners.length} SC)</h4>
+                  <div class="nui-card-sub">Bấm vào dòng để lọc danh sách chi tiết bên dưới</div>
+                </div>
+              </div>
+              <div class="nui-table-wrap" style="max-height:330px">
+                <table class="nui-table">
+                  <thead><tr><th>STT</th><th class="l">Người xử lý (SC)</th><th>Tổng tồn</th><th>FnB</th><th>Retail</th><th>Booking</th><th class="l">Nguồn chính</th></tr></thead>
+                  <tbody>
+                    ${offScOwners.map((o, idx) => {
+                      const isSel = NUI_STATE.tab2DataTonOwner === o.ownerFull;
+                      return `<tr data-owner="${esc(o.ownerFull)}" onclick="nuiToggleDataTonSubFilter('owner', this.dataset.owner)" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td class="l" style="font-weight:700">${esc(o.ownerName)}</td>
+                        <td style="text-align:center;font-weight:800;color:var(--nui-offline)">${n0(o.total)}</td>
+                        <td style="text-align:center">${n0(o.fnb)}</td>
+                        <td style="text-align:center">${n0(o.retail)}</td>
+                        <td style="text-align:center">${n0(o.booking)}</td>
+                        <td class="l" style="color:var(--nui-mut)">${esc(o.topSource)}</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                  ${offScOwners.length ? `<tfoot><tr>
+                    <td style="text-align:center">∑</td><td class="l">Tổng theo SC</td>
+                    <td style="text-align:center">${n0(offScOwners.reduce((s, x) => s + x.total, 0))}</td>
+                    <td style="text-align:center">${n0(offScOwners.reduce((s, x) => s + x.fnb, 0))}</td>
+                    <td style="text-align:center">${n0(offScOwners.reduce((s, x) => s + x.retail, 0))}</td>
+                    <td style="text-align:center">${n0(offScOwners.reduce((s, x) => s + x.booking, 0))}</td>
+                    <td></td>
+                  </tr></tfoot>` : ''}
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="nui-grid-2" style="margin-bottom:12px">
+            <div class="nui-card" style="background:var(--nui-surface-2)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📍 2. Tồn Theo Tỉnh / Thành Phố (${offProvs.length})</h4>
+                  <div class="nui-card-sub">Tổng hợp toàn bộ Offline · Bấm dòng để lọc</div>
+                </div>
+              </div>
+              <div class="nui-table-wrap" style="max-height:310px">
+                <table class="nui-table">
+                  <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th><th>Tổng tồn</th><th>SC giữ</th><th>Treo ngoài</th><th>FnB</th><th>Retail</th></tr></thead>
+                  <tbody>
+                    ${offProvs.map((p, idx) => {
+                      const isSel = NUI_STATE.tab2DataTonProvince === p.key && NUI_STATE.tab2DataTonPoolMode === 'all';
+                      return `<tr data-val="${esc(p.key)}" onclick="nuiToggleDataTonSubFilter('province', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td class="l" style="font-weight:700">${esc(p.key)}</td>
+                        <td style="text-align:center;font-weight:800;color:var(--nui-offline)">${n0(p.total)}</td>
+                        <td style="text-align:center;font-weight:700">${n0(p.sc)}</td>
+                        <td style="text-align:center;color:var(--nui-warn);font-weight:700">${n0(p.pool)}</td>
+                        <td style="text-align:center">${n0(p.fnb)}</td>
+                        <td style="text-align:center">${n0(p.retail)}</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface-2)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">🗂️ 3. Tồn Theo Nguồn Data (${offSources.length})</h4>
+                  <div class="nui-card-sub">Bấm dòng để lọc danh sách chi tiết</div>
+                </div>
+              </div>
+              <div class="nui-table-wrap" style="max-height:310px">
+                <table class="nui-table">
+                  <thead><tr><th>STT</th><th class="l">Nguồn data</th><th>Số lượng</th><th>Tỷ trọng</th><th>SC giữ</th><th>Treo ngoài</th></tr></thead>
+                  <tbody>
+                    ${offSources.map((s, idx) => {
+                      const isSel = NUI_STATE.tab2DataTonSource === s.key;
+                      const pct = baseRows.length ? (s.total * 100 / baseRows.length).toFixed(1) : '0.0';
+                      return `<tr data-val="${esc(s.key)}" onclick="nuiToggleDataTonSubFilter('source', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td class="l" style="font-weight:700">${esc(s.key)}</td>
+                        <td style="text-align:center;font-weight:800;color:var(--nui-offline)">${n0(s.total)}</td>
+                        <td style="text-align:center">${pct}%</td>
+                        <td style="text-align:center">${n0(s.sc)}</td>
+                        <td style="text-align:center;color:var(--nui-warn);font-weight:700">${n0(s.pool)}</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="nui-grid-2">
+            <div class="nui-card" style="background:var(--nui-surface-2)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">⏳ 4. Tồn Treo Ngoài Theo Tỉnh (${offPoolRows.length} ca)</h4>
+                  <div class="nui-card-sub">Người xử lý là <b>Chăm sóc khách hàng hỗ trợ trực tiếp</b></div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:260px;margin-bottom:10px"><canvas id="nuiChartDataTonOfflinePoolProv"></canvas></div>
+              <div class="nui-table-wrap" style="max-height:260px">
+                <table class="nui-table">
+                  <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th><th>Treo ngoài</th><th>Tỷ trọng</th><th>FnB</th><th>Retail</th><th>Booking</th></tr></thead>
+                  <tbody>
+                    ${offPoolProvs.map((p, idx) => {
+                      const isSel = NUI_STATE.tab2DataTonPoolMode === 'pool' && NUI_STATE.tab2DataTonProvince === p.key;
+                      const pct = offPoolRows.length ? (p.total * 100 / offPoolRows.length).toFixed(1) : '0.0';
+                      return `<tr data-val="${esc(p.key)}" onclick="nuiToggleDataTonPoolProv('pool', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td class="l" style="font-weight:700">${esc(p.key)}</td>
+                        <td style="text-align:center;font-weight:800;color:var(--nui-warn)">${n0(p.total)}</td>
+                        <td style="text-align:center">${pct}%</td>
+                        <td style="text-align:center">${n0(p.fnb)}</td>
+                        <td style="text-align:center">${n0(p.retail)}</td>
+                        <td style="text-align:center">${n0(p.booking)}</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                  ${offPoolProvs.length ? `<tfoot><tr>
+                    <td style="text-align:center">∑</td><td class="l">Tổng treo ngoài</td>
+                    <td style="text-align:center;color:var(--nui-warn)">${n0(offPoolRows.length)}</td>
+                    <td style="text-align:center">100%</td>
+                    <td style="text-align:center">${n0(offPoolProvs.reduce((s, x) => s + x.fnb, 0))}</td>
+                    <td style="text-align:center">${n0(offPoolProvs.reduce((s, x) => s + x.retail, 0))}</td>
+                    <td style="text-align:center">${n0(offPoolProvs.reduce((s, x) => s + x.booking, 0))}</td>
+                  </tr></tfoot>` : ''}
+                </table>
+              </div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface-2);border-color:rgba(244,63,94,0.35)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title" style="color:var(--nui-bad)">🚨 5. Treo Ngoài Trễ SLA (≥ 10 Ngày) — ${n0(offSla10Rows.length)} ca</h4>
+                  <div class="nui-card-sub">Hiện tại − Thời gian tạo ≥ 10 ngày (Người xử lý: <b>CSKH hỗ trợ trực tiếp</b>)</div>
+                </div>
+                ${offSla10Rows.length ? `<button type="button" class="nui-btn-sm" onclick="nuiToggleDataTonPoolProv('sla10', 'all')">🔍 Xem ${n0(offSla10Rows.length)} ca trễ SLA</button>` : ''}
+              </div>
+              <div class="nui-table-wrap" style="max-height:530px">
+                <table class="nui-table">
+                  <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th><th>Trễ SLA ≥10d</th><th>Tỷ trọng</th><th>Lâu nhất</th><th>FnB</th><th>Retail</th></tr></thead>
+                  <tbody>
+                    ${offSla10Provs.map((p, idx) => {
+                      const isSel = NUI_STATE.tab2DataTonPoolMode === 'sla10' && NUI_STATE.tab2DataTonProvince === p.key;
+                      const pct = offSla10Rows.length ? (p.total * 100 / offSla10Rows.length).toFixed(1) : '0.0';
+                      return `<tr data-val="${esc(p.key)}" onclick="nuiToggleDataTonPoolProv('sla10', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(244,63,94,0.14);' : ''}">
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td class="l" style="font-weight:700">${esc(p.key)}</td>
+                        <td style="text-align:center;font-weight:800;color:var(--nui-bad)">${n0(p.total)}</td>
+                        <td style="text-align:center">${pct}%</td>
+                        <td style="text-align:center;font-weight:700;color:var(--nui-bad)">${Math.floor(p.maxAge)} ngày</td>
+                        <td style="text-align:center">${n0(p.fnb)}</td>
+                        <td style="text-align:center">${n0(p.retail)}</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--nui-ok);font-weight:700">✓ Không có ca treo ngoài trễ SLA ≥ 10 ngày</td></tr>'}
+                  </tbody>
+                  ${offSla10Provs.length ? `<tfoot><tr>
+                    <td style="text-align:center">∑</td><td class="l">Tổng trễ SLA ≥ 10 ngày</td>
+                    <td style="text-align:center;color:var(--nui-bad)">${n0(offSla10Rows.length)}</td>
+                    <td style="text-align:center">100%</td>
+                    <td></td>
+                    <td style="text-align:center">${n0(offSla10Provs.reduce((s, x) => s + x.fnb, 0))}</td>
+                    <td style="text-align:center">${n0(offSla10Provs.reduce((s, x) => s + x.retail, 0))}</td>
+                  </tr></tfoot>` : ''}
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Danh sách chi tiết Data tồn Offline (${n0(detail.rows.length)} gian hàng)</h4>
+              <div class="nui-card-sub">Hiển thị ${n0(detailRows.length)}/${n0(detail.rows.length)} dòng mới nhất theo Thời gian tạo</div>
+            </div>
+            ${detail.rows.length > 50 ? `<button type="button" class="nui-btn-sm" onclick="nuiToggleDataTonShowAll()">${NUI_STATE.tab2DataTonShowAll ? 'Thu gọn 50 dòng' : `Xem tất cả (${n0(detail.rows.length)})`}</button>` : ''}
+          </div>
+          <div class="nui-table-wrap" style="max-height:420px">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>Retailer ID</th>
+                  <th>Thời gian tạo</th>
+                  <th>SLA</th>
+                  <th>Product</th>
+                  <th class="l">Ngành hàng</th>
+                  <th class="l">Nguồn data</th>
+                  <th class="l">Tỉnh / Thành phố</th>
+                  <th class="l">Người xử lý</th>
+                  <th>Gói / Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${detailRows.map(r => {
+                  const age = getDataTonAgeDays(r, nowMs);
+                  const ageHtml = age == null
+                    ? '–'
+                    : (age >= 10
+                      ? `<span class="nui-chip bad">${Math.floor(age)} ngày</span>`
+                      : `<span style="color:var(--nui-mut)">${Math.floor(age)} ngày</span>`);
+                  return `<tr>
+                    <td style="text-align:center;font-weight:700">${esc(r.retailerId)}</td>
+                    <td style="text-align:center;white-space:nowrap">${esc(r.createdRaw)}</td>
+                    <td style="text-align:center;white-space:nowrap">${ageHtml}</td>
+                    <td style="text-align:center;font-weight:700">${esc(r.product)}</td>
+                    <td class="l">${esc(r.industry)}</td>
+                    <td class="l">${esc(r.source)}</td>
+                    <td class="l">${esc(r.province)}</td>
+                    <td class="l" style="font-weight:600">${esc(r.ownerName)}</td>
+                    <td style="text-align:center;color:var(--nui-mut)">${esc(r.pkg || r.status || '–')}</td>
+                  </tr>`;
+                }).join('') || '<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu phù hợp</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function drawTab2DataTonCharts(channel) {
+    const { rows } = getFilteredDataTonRows(channel, false);
+
+    if (channel === 'online') {
+      const owners = summarizeDataTonByOwner(rows, true, false);
+      if (owners.length) {
+        makeNuiChart('nuiChartDataTonOnline', {
+          type: 'bar',
+          data: {
+            labels: owners.map(o => o.ownerName),
+            datasets: [{
+              label: 'Tồn Online (SC)',
+              data: owners.map(o => o.total),
+              backgroundColor: '#0ea5e9',
+              borderRadius: 6
+            }]
+          },
+          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true } } }
+        });
+      } else {
+        destroyNuiChart('nuiChartDataTonOnline');
+      }
+      return;
+    }
+
+    const offOwners = summarizeDataTonByOwner(rows, false, false).slice(0, 14);
+    if (offOwners.length) {
+      makeNuiChart('nuiChartDataTonOfflineOwner', {
+        type: 'bar',
+        data: {
+          labels: offOwners.map(o => o.ownerName),
+          datasets: [{
+            label: 'Tồn Offline (SC)',
+            data: offOwners.map(o => o.total),
+            backgroundColor: '#f59e0b',
+            borderRadius: 6
+          }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true } } }
+      });
+    } else {
+      destroyNuiChart('nuiChartDataTonOfflineOwner');
+    }
+
+    const poolRows = rows.filter(r => r.isPoolOffline);
+    const poolProvs = summarizeDataTonByField(poolRows, 'province', Date.now()).slice(0, 10);
+    if (poolProvs.length) {
+      makeNuiChart('nuiChartDataTonOfflinePoolProv', {
+        type: 'bar',
+        data: {
+          labels: poolProvs.map(p => p.key.replace(/^Thành phố\s+|^Tỉnh\s+/i, '')),
+          datasets: [{
+            label: 'Treo ngoài theo Tỉnh',
+            data: poolProvs.map(p => p.total),
+            backgroundColor: '#fb923c',
+            borderRadius: 6
+          }]
+        },
+        options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true } } }
+      });
+    } else {
+      destroyNuiChart('nuiChartDataTonOfflinePoolProv');
+    }
+  }
+
+  window.nuiClearDataTonSubFilters = function () {
+    NUI_STATE.tab2DataTonOwner = 'all';
+    NUI_STATE.tab2DataTonJob = 'all';
+    NUI_STATE.tab2DataTonProvince = 'all';
+    NUI_STATE.tab2DataTonSource = 'all';
+    NUI_STATE.tab2DataTonPoolMode = 'all';
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiSetDataTonFilter = function (key, val) {
+    if (key === 'channel') NUI_STATE.tab2DataTonChannel = val || 'all';
+    else if (key === 'month') NUI_STATE.tab2DataTonMonth = val || 'all';
+    else if (key === 'product') NUI_STATE.tab2DataTonProduct = val || 'all';
+    else if (key === 'owner') NUI_STATE.tab2DataTonOwner = val || 'all';
+    else if (key === 'query') NUI_STATE.tab2DataTonQuery = val || '';
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleDataTonSubFilter = function (kind, val) {
+    if (kind === 'owner') NUI_STATE.tab2DataTonOwner = (NUI_STATE.tab2DataTonOwner === val) ? 'all' : val;
+    else if (kind === 'job') NUI_STATE.tab2DataTonJob = (NUI_STATE.tab2DataTonJob === val) ? 'all' : val;
+    else if (kind === 'province') {
+      if (NUI_STATE.tab2DataTonProvince === val && NUI_STATE.tab2DataTonPoolMode === 'all') NUI_STATE.tab2DataTonProvince = 'all';
+      else { NUI_STATE.tab2DataTonProvince = val; NUI_STATE.tab2DataTonPoolMode = 'all'; }
+    } else if (kind === 'source') NUI_STATE.tab2DataTonSource = (NUI_STATE.tab2DataTonSource === val) ? 'all' : val;
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleDataTonPoolProv = function (mode, prov) {
+    if (NUI_STATE.tab2DataTonPoolMode === mode && NUI_STATE.tab2DataTonProvince === prov) {
+      NUI_STATE.tab2DataTonPoolMode = 'all';
+      NUI_STATE.tab2DataTonProvince = 'all';
+    } else {
+      NUI_STATE.tab2DataTonPoolMode = mode;
+      NUI_STATE.tab2DataTonProvince = prov || 'all';
+    }
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleDataTonShowAll = function () {
+    NUI_STATE.tab2DataTonShowAll = !NUI_STATE.tab2DataTonShowAll;
+    renderActiveNewUiTab();
+  };
+  window.nuiExportTab2DataTonCsv = function () {
+    const channel = NUI_STATE.tab2Channel === 'dataton_online' ? 'online' : 'offline';
+    const { rows, nowMs } = getFilteredDataTonRows(channel, true);
+    const head = ['Kênh', 'Retailer ID', 'Thời gian tạo', 'SLA (ngày)', 'Trễ SLA >=10d', 'Product', 'Ngành hàng', 'Nguồn data', 'Loại công việc', 'Tỉnh/Thành phố', 'Địa điểm', 'Người xử lý', 'Trạng thái', 'Active Status', 'Độ ưu tiên', 'Gói hợp đồng'];
+    const lines = [head].concat(rows.map(r => {
+      const age = getDataTonAgeDays(r, nowMs);
+      const isSla10 = r.isPoolOffline && age != null && age >= 10;
+      return [
+        r.channel === 'online' ? 'Online' : 'Offline', r.retailerId, r.createdRaw,
+        age != null ? Math.floor(age) : '', isSla10 ? 'Có' : '',
+        r.product, r.industry, r.source, r.jobType, r.province, r.address, r.ownerFull,
+        r.status, r.activeStatus, r.priority, r.pkg
+      ];
+    }));
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `data_ton_${channel}.csv`;
+    a.click();
+  };
+
+  function getTienOnlineFilteredRecords() {
+    const recs = NUI_TIEN_ONLINE_STATE.records || [];
+    const q = (NUI_STATE.tab2OnlineQuery || '').trim().toLowerCase();
+    return recs.filter(r => {
+      if (NUI_STATE.tab2OnlineMonth !== 'all' && r.actYm !== NUI_STATE.tab2OnlineMonth) return false;
+      if (NUI_STATE.tab2OnlineSc !== 'all' && r.scFull !== NUI_STATE.tab2OnlineSc) return false;
+      const ef = NUI_STATE.tab2OnlineEvalFilter;
+      if (ef === 'good' && !(r.rating >= 4.5)) return false;
+      if (ef === 'pass' && !(r.rating >= 3.5 && r.rating < 4.5)) return false;
+      if (ef === 'warn' && !(r.rating > 0 && r.rating < 3.5)) return false;
+      if (ef === 'feedback' && !r.hasFeedbackOrErr) return false;
+      if (ef === 'unrated' && r.rating !== 0) return false;
+      if (q) {
+        const hay = `${r.scFull} ${r.retailerId} ${r.phone} ${r.note} ${r.feedback} ${r.errors.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function computeTienOnlineStats(recs) {
+    let ratedCount = 0, ratingSum = 0, goodCount = 0, passCount = 0, lowCount = 0, unratedCount = 0;
+    let feedbackCount = 0, errCount = 0, feedbackOrErrCount = 0;
+    const byScMap = new Map();
+
+    for (const r of recs) {
+      if (r.rating > 0) {
+        ratedCount++;
+        ratingSum += r.rating;
+        if (r.rating >= 4.5) goodCount++;
+        else if (r.rating >= 3.5) passCount++;
+        else lowCount++;
+      } else {
+        unratedCount++;
+      }
+      if (r.feedback) feedbackCount++;
+      if (r.errors.length) errCount++;
+      if (r.hasFeedbackOrErr) feedbackOrErrCount++;
+
+      let entry = byScMap.get(r.scFull);
+      if (!entry) {
+        entry = {
+          scFull: r.scFull,
+          scName: r.scName,
+          scMa: r.scMa,
+          total: 0,
+          rated: 0,
+          ratingSum: 0,
+          good: 0,
+          low: 0,
+          unrated: 0,
+          feedbackOrErr: 0
+        };
+        byScMap.set(r.scFull, entry);
+      }
+      entry.total++;
+      if (r.rating > 0) {
+        entry.rated++;
+        entry.ratingSum += r.rating;
+        if (r.rating >= 4.5) entry.good++;
+        else if (r.rating < 3.5) entry.low++;
+      } else {
+        entry.unrated++;
+      }
+      if (r.hasFeedbackOrErr) entry.feedbackOrErr++;
+    }
+
+    const staffList = Array.from(byScMap.values()).map(s => ({
+      ...s,
+      avgRating: s.rated ? s.ratingSum / s.rated : null
+    })).sort((a, b) => {
+      const ra = a.avgRating ?? -1, rb = b.avgRating ?? -1;
+      if (rb !== ra) return rb - ra;
+      return b.total - a.total;
+    });
+
+    return {
+      total: recs.length,
+      ratedCount,
+      unratedCount,
+      avgRating: ratedCount ? ratingSum / ratedCount : null,
+      goodCount,
+      passCount,
+      lowCount,
+      feedbackCount,
+      errCount,
+      feedbackOrErrCount,
+      staffList
+    };
+  }
+
+  function buildTab2TienOnlineHtml() {
+    const allRecs = NUI_TIEN_ONLINE_STATE.records || [];
+    if (!allRecs.length) {
+      if (NUI_TIEN_ONLINE_STATE.loading || !NUI_TIEN_ONLINE_STATE.loaded) {
+        return loadingCard('Đang tải dữ liệu Kiểm soát Call Online của Tiến qua Google Service Account…');
+      }
+      return missingDataCard(
+        'Kiểm soát Call Online (Bảng của Tiến)',
+        NUI_TIEN_ONLINE_STATE.error || 'Chưa đọc được dữ liệu từ sheet Chấm call.',
+        'Kiểm tra quyền Service Account vào spreadsheet 1hrK6jaADsResGrHDfWEhGpNRsQbwNk4XoCwiWn2eGGU.'
+      );
+    }
+
+    const availMonths = [...new Set(allRecs.map(r => r.actYm).filter(Boolean))].sort((a, b) => b.localeCompare(a));
+    const availScs = [...new Set(allRecs.map(r => r.scFull))].sort((a, b) => a.localeCompare(b, 'vi'));
+    const filteredRecs = getTienOnlineFilteredRecords();
+    const st = computeTienOnlineStats(filteredRecs);
+
+    const srcBadge = NUI_TIEN_ONLINE_STATE.source === 'live'
+      ? `<span class="nui-chip ok">⚡ Live Google Sheets (${esc(NUI_TIEN_ONLINE_STATE.timeStr)})</span>`
+      : `<span class="nui-chip info">💾 Bộ nhớ đệm (${esc(NUI_TIEN_ONLINE_STATE.loading ? 'Đang đồng bộ…' : NUI_TIEN_ONLINE_STATE.timeStr)})</span>`;
+
+    const monthOpts = '<option value="all">Tất cả tháng Activity</option>' +
+      availMonths.map(ym => `<option value="${esc(ym)}" ${NUI_STATE.tab2OnlineMonth === ym ? 'selected' : ''}>Tháng ${ym.slice(5)}/${ym.slice(0, 4)}</option>`).join('');
+    const scOpts = '<option value="all">Tất cả nhân sự SC</option>' +
+      availScs.map(sc => {
+        const nm = typeof scMeta === 'function' ? scMeta(sc).name : sc;
+        return `<option value="${esc(sc)}" ${NUI_STATE.tab2OnlineSc === sc ? 'selected' : ''}>${esc(nm)} (${esc(sc.split(' - ')[0])})</option>`;
+      }).join('');
+
+    const ratingPill = rating => {
+      if (!rating) return '<span class="nui-chip" style="opacity:0.75">Chưa chấm</span>';
+      if (rating >= 4.5) return `<span class="nui-chip ok">⭐ ${nf(rating, 1)}</span>`;
+      if (rating >= 3.5) return `<span class="nui-chip info">${nf(rating, 1)} / 5</span>`;
+      return `<span class="nui-chip bad">⚠ ${nf(rating, 1)} / 5</span>`;
+    };
+
+    const avgChip = avg => {
+      if (avg == null) return '<span style="color:var(--nui-mut)">–</span>';
+      const cls = avg >= 4.5 ? 'ok' : (avg >= 3.5 ? 'info' : 'bad');
+      return `<span class="nui-chip ${cls}">${nf(avg, 2)}</span>`;
+    };
+
+    const maxDisplay = NUI_STATE.tab2OnlineShowAll ? filteredRecs.length : 50;
+    const shownRecs = filteredRecs.slice(0, maxDisplay);
+
+    return `
+      <div class="nui-card" style="background:var(--nui-surface-2)">
+        <div class="nui-card-head">
+          <div>
+            <h4 class="nui-card-title">🛡️ Kiểm Soát Chất Lượng Call Online (Bảng của Tiến)</h4>
+            <div class="nui-card-sub">Nguồn: Sheet <b>Chấm call</b> (Google Service Account) · Thang điểm đánh giá 1–5 · Tổng <b>${n0(allRecs.length)}</b> call</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${srcBadge}
+            <button type="button" class="nui-btn-sm" onclick="nuiExportTienOnlineCsv()">⬇ Xuất CSV</button>
+          </div>
+        </div>
+
+        <div class="nui-filter-row" style="margin-bottom:12px">
+          <label>Tháng Activity: <select onchange="nuiSetTienOnlineFilter('month', this.value)">${monthOpts}</select></label>
+          <label>Nhân sự: <select onchange="nuiSetTienOnlineFilter('sc', this.value)">${scOpts}</select></label>
+          <label>Đánh giá: <select onchange="nuiSetTienOnlineFilter('eval', this.value)">
+            <option value="all" ${NUI_STATE.tab2OnlineEvalFilter === 'all' ? 'selected' : ''}>Tất cả mức</option>
+            <option value="good" ${NUI_STATE.tab2OnlineEvalFilter === 'good' ? 'selected' : ''}>⭐ Tốt (≥ 4.5đ)</option>
+            <option value="pass" ${NUI_STATE.tab2OnlineEvalFilter === 'pass' ? 'selected' : ''}>👍 Đạt (3.5 – 4.0đ)</option>
+            <option value="warn" ${NUI_STATE.tab2OnlineEvalFilter === 'warn' ? 'selected' : ''}>⚠️ Cần cải thiện (&lt; 3.5đ)</option>
+            <option value="feedback" ${NUI_STATE.tab2OnlineEvalFilter === 'feedback' ? 'selected' : ''}>💡 Có góp ý / lỗi</option>
+            <option value="unrated" ${NUI_STATE.tab2OnlineEvalFilter === 'unrated' ? 'selected' : ''}>⏳ Chưa chấm điểm (0)</option>
+          </select></label>
+          <input id="nuiInp_tab2Tien" type="text" placeholder="🔍 Tìm SC, Retailer ID, SĐT, góp ý..." value="${esc(NUI_STATE.tab2OnlineQuery)}" oninput="nuiSetTienOnlineFilter('query', this.value)" style="width:230px;font-size:12px;padding:5px 9px">
+        </div>
+
+        <div class="nui-kpi-grid" style="margin-bottom:12px">
+          ${kpiCard('📞 Tổng Call Kiểm Soát', n0(st.total), `${n0(st.ratedCount)} đã chấm (1–5đ) · ${n0(st.unratedCount)} chưa chấm (0đ)`, '#38bdf8')}
+          ${kpiCard('⭐ Điểm Đánh Giá TB', st.avgRating != null ? `${nf(st.avgRating, 2)} / 5` : '–', `Tính trên ${n0(st.ratedCount)} cuộc gọi đã chấm điểm`, st.avgRating == null ? '#94a3b8' : (st.avgRating >= 4.0 ? '#10b981' : (st.avgRating >= 3.5 ? '#f59e0b' : '#f43f5e')), st.avgRating != null ? `color:${st.avgRating >= 4.0 ? 'var(--nui-ok)' : (st.avgRating >= 3.5 ? 'var(--nui-warn)' : 'var(--nui-bad)')}` : '')}
+          ${kpiCard('✅ Call Tốt (≥ 4.5đ)', st.ratedCount ? `${nf(st.goodCount * 100 / st.ratedCount, 1)}%` : '–', `Tốt: <b>${n0(st.goodCount)}</b> · Đạt (3.5–4): <b>${n0(st.passCount)}</b> · Dưới 3.5: <b style="color:var(--nui-bad)">${n0(st.lowCount)}</b>`, '#10b981', 'color:var(--nui-ok)')}
+          ${kpiCard('💡 Có Góp Ý / Lỗi Quy Trình', `${n0(st.feedbackOrErrCount)} call`, `Góp ý cải thiện: <b>${n0(st.feedbackCount)}</b> · Lỗi ghi nhận: <b>${n0(st.errCount)}</b>`, '#f59e0b')}
+        </div>
+
+        <div class="nui-grid-2" style="margin-bottom:12px">
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">📊 Điểm Đánh Giá TB theo Nhân sự SC</h4>
+                <div class="nui-card-sub">Thang điểm 1–5 (chỉ tính các call đã chấm điểm &gt; 0)</div>
+              </div>
+            </div>
+            <div class="nui-chart-wrap" style="height:310px"><canvas id="nuiChartOnlineTienSc"></canvas></div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">👥 Tổng hợp theo Nhân sự (${st.staffList.length} SC)</h4>
+                <div class="nui-card-sub">Bấm vào một dòng SC để lọc nhanh bảng chi tiết bên dưới</div>
+              </div>
+              ${NUI_STATE.tab2OnlineSc !== 'all' ? `<button type="button" class="nui-btn-sm" onclick="nuiSetTienOnlineFilter('sc', 'all')">✕ Bỏ lọc SC</button>` : ''}
+            </div>
+            <div class="nui-table-wrap" style="max-height:310px">
+              <table class="nui-table">
+                <thead><tr><th>STT</th><th class="l">Nhân sự SC</th><th>Call</th><th>Đã chấm</th><th>Điểm TB</th><th>≥ 4.5đ</th><th>&lt; 3.5đ</th><th>Góp ý/Lỗi</th></tr></thead>
+                <tbody>
+                  ${st.staffList.map((s, idx) => {
+                    const isSel = NUI_STATE.tab2OnlineSc === s.scFull;
+                    return `<tr data-sc="${esc(s.scFull)}" onclick="nuiToggleTienOnlineSc(this.dataset.sc)" style="cursor:pointer;${isSel ? 'background:rgba(56,189,248,0.12);' : ''}">
+                      <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                      <td class="l" style="font-weight:700">${esc(s.scName)}${s.scMa ? ` <span style="color:var(--nui-mut);font-weight:500">(${esc(s.scMa)})</span>` : ''}</td>
+                      <td style="text-align:center;font-weight:700">${n0(s.total)}</td>
+                      <td style="text-align:center">${n0(s.rated)}</td>
+                      <td style="text-align:center">${avgChip(s.avgRating)}</td>
+                      <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(s.good)}</td>
+                      <td style="text-align:center;color:${s.low ? 'var(--nui-bad)' : 'var(--nui-mut)'};font-weight:700">${n0(s.low)}</td>
+                      <td style="text-align:center;color:var(--nui-warn);font-weight:700">${n0(s.feedbackOrErr)}</td>
+                    </tr>`;
+                  }).join('') || '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="nui-card" style="background:var(--nui-surface)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Chi tiết các cuộc gọi đã kiểm soát (${n0(filteredRecs.length)} call)</h4>
+              <div class="nui-card-sub">Hiển thị ${n0(shownRecs.length)}/${n0(filteredRecs.length)} dòng mới nhất theo Ngày Activity</div>
+            </div>
+            ${filteredRecs.length > 50 ? `<button type="button" class="nui-btn-sm" onclick="nuiToggleTienOnlineShowAll()">${NUI_STATE.tab2OnlineShowAll ? 'Thu gọn 50 dòng' : `Xem tất cả (${n0(filteredRecs.length)})`}</button>` : ''}
+          </div>
+          <div class="nui-table-wrap" style="max-height:460px">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>Ngày Activity</th>
+                  <th class="l">Nhân sự SC</th>
+                  <th>Mã GH / SĐT</th>
+                  <th>Đánh giá</th>
+                  <th class="l">Nhận xét (Note)</th>
+                  <th class="l">Góp ý &amp; Lỗi ghi nhận</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${shownRecs.map(r => {
+                  const issuesHtml = [
+                    ...r.errors.map(e => `<div style="color:var(--nui-bad);font-weight:600">• ${esc(e)}</div>`),
+                    r.feedback ? `<div style="color:var(--nui-warn)">💡 ${esc(r.feedback)}</div>` : '',
+                    r.bonus ? `<div style="color:var(--nui-ok)">+ ${esc(r.bonus)}</div>` : ''
+                  ].filter(Boolean).join('');
+                  return `<tr>
+                    <td style="text-align:center;white-space:nowrap;font-weight:600">${esc(r.actDisplay)}</td>
+                    <td class="l" style="font-weight:700;white-space:nowrap">${esc(r.scName)}</td>
+                    <td style="text-align:center;white-space:nowrap;font-weight:600">${esc(r.contactLabel)}</td>
+                    <td style="text-align:center;white-space:nowrap">${ratingPill(r.rating)}</td>
+                    <td class="l" style="white-space:normal;min-width:220px;max-width:340px;line-height:1.45">${r.note ? esc(r.note) : '<span style="color:var(--nui-mut)">–</span>'}</td>
+                    <td class="l" style="white-space:normal;min-width:220px;max-width:340px;line-height:1.45">${issuesHtml || '<span style="color:var(--nui-mut)">–</span>'}</td>
+                  </tr>`;
+                }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có cuộc gọi phù hợp bộ lọc</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function drawTab2OnlineCharts() {
+    const recs = getTienOnlineFilteredRecords();
+    const st = computeTienOnlineStats(recs);
+    const ratedStaff = st.staffList.filter(s => s.avgRating != null);
+    if (!ratedStaff.length) {
+      destroyNuiChart('nuiChartOnlineTienSc');
+      return;
+    }
+    makeNuiChart('nuiChartOnlineTienSc', {
+      type: 'bar',
+      data: {
+        labels: ratedStaff.map(s => s.scName),
+        datasets: [
+          {
+            label: 'Điểm TB (thang 5)',
+            data: ratedStaff.map(s => +s.avgRating.toFixed(2)),
+            backgroundColor: ratedStaff.map(s => s.avgRating >= 4.5 ? '#10b981' : (s.avgRating >= 3.5 ? '#0ea5e9' : '#f43f5e')),
+            borderRadius: 6
+          }
+        ]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, max: 5, ticks: { stepSize: 1 } }
+        }
+      }
+    });
+  }
+
+  window.nuiSetTienOnlineFilter = function (key, val) {
+    if (key === 'month') NUI_STATE.tab2OnlineMonth = val || 'all';
+    else if (key === 'sc') NUI_STATE.tab2OnlineSc = val || 'all';
+    else if (key === 'eval') NUI_STATE.tab2OnlineEvalFilter = val || 'all';
+    else if (key === 'query') NUI_STATE.tab2OnlineQuery = val || '';
+    NUI_STATE.tab2OnlineShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleTienOnlineSc = function (sc) {
+    NUI_STATE.tab2OnlineSc = (NUI_STATE.tab2OnlineSc === sc) ? 'all' : sc;
+    NUI_STATE.tab2OnlineShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleTienOnlineShowAll = function () {
+    NUI_STATE.tab2OnlineShowAll = !NUI_STATE.tab2OnlineShowAll;
+    renderActiveNewUiTab();
+  };
+  window.nuiExportTienOnlineCsv = function () {
+    const rows = getTienOnlineFilteredRecords();
+    const head = ['Ngày Activity', 'Timestamp', 'Nhân sự SC', 'Retailer ID', 'Số liên hệ', 'Đánh giá', 'Lỗi quy trình', 'Điểm cộng', 'Nhận xét (Note)', 'Góp ý'];
+    const lines = [head].concat(rows.map(r => [
+      r.actDisplay, r.tsDisplay, r.scFull, r.retailerId, r.phone, r.rating || 0,
+      r.errors.join(' | '), r.bonus, r.note, r.feedback
+    ]));
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `kiem_soat_call_online_tien_${NUI_STATE.tab2OnlineMonth || 'all'}.csv`;
+    a.click();
+  };
+
+  function buildTab2OnlineBlock() {
+    const talkBlocks = (NUI_GS_STATE.kpiAddonBlocks || []).filter(b => b.channel === 'online' && b.headers && b.headers.some(h => h.toLowerCase().includes('talktime')));
+    const latestTalkBlock = talkBlocks.length ? talkBlocks[talkBlocks.length - 1] : null;
+    const tienAllStats = computeTienOnlineStats(NUI_TIEN_ONLINE_STATE.records || []);
+    const tienCardHtml = NUI_TIEN_ONLINE_STATE.records.length
+      ? kpiCard(
+          '📋 Bảng KS Call của Tiến',
+          tienAllStats.avgRating != null ? `⭐ ${nf(tienAllStats.avgRating, 2)} / 5` : `${n0(tienAllStats.total)} call`,
+          `${n0(tienAllStats.total)} call · ${n0(tienAllStats.ratedCount)} đã chấm · ${n0(tienAllStats.staffList.length)} SC`,
+          '#10b981',
+          'color:var(--nui-ok)'
+        )
+      : kpiCard(
+          '📋 Bảng KS Call của Tiến',
+          NUI_TIEN_ONLINE_STATE.loading ? 'Đang tải…' : 'Chưa có dữ liệu',
+          'Đọc từ sheet Chấm call',
+          '#f59e0b',
+          'font-size:17px;color:var(--nui-warn)'
+        );
+
+    let talkSummaryHtml = '';
+    if (latestTalkBlock) {
+      const talkIdx = latestTalkBlock.headers.findIndex(h => h.toLowerCase().includes('talktime'));
+      const mb = latestTalkBlock.rows.find(r => String(r[0] || '').toLowerCase().includes('bắc'));
+      const mn = latestTalkBlock.rows.find(r => String(r[0] || '').toLowerCase().includes('nam'));
+      const tot = latestTalkBlock.totalRow;
+
+      talkSummaryHtml = `
+        <div class="nui-kpi-grid">
+          ${kpiCard(`⏱️ Talktime TB Toàn Quốc (T${latestTalkBlock.monthNum})`, tot && talkIdx >= 0 ? esc(tot[talkIdx]) : '–', `Miền Nam: <b>${mn && talkIdx >= 0 ? esc(mn[talkIdx]) : '–'}</b> · Miền Bắc: <b>${mb && talkIdx >= 0 ? esc(mb[talkIdx]) : '–'}</b>`, '#8b5cf6')}
+          ${kpiCard('📞 Năng suất Call TB', 'Chưa có sheet trong file', 'Sheet "KPI online" chưa có trong spreadsheet chính', '#f59e0b', 'font-size:17px;color:var(--nui-warn)')}
+          ${kpiCard('⏳ Thời gian trả lời TB', 'Chưa có số liệu', 'Chưa có cột/sheet thời gian trả lời TB', '#f43f5e', 'font-size:17px;color:var(--nui-bad)')}
+          ${tienCardHtml}
+        </div>
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">⏱️ Talktime Online theo Miền (Nguồn: Sheet "KPI /addon")</h4>
+              <div class="nui-card-sub">Hiển thị các tháng có cột Talktime: ${talkBlocks.map(b => `Tháng ${b.monthNum}`).join(', ')}</div>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>Tháng</th><th class="l">Khu vực / Miền</th><th>Nhân sự</th><th>KPI Impact</th><th>KPI Điểm Tổng</th><th>KPI Addon</th><th>KPI Team</th><th>Talktime TB</th></tr></thead>
+              <tbody>
+                ${talkBlocks.map(b => [...b.rows, ...(b.totalRow ? [b.totalRow] : [])].map(r => {
+                  const isTot = /toàn quốc|tổng/i.test(String(r[0] || ''));
+                  return `<tr style="${isTot ? 'background:rgba(56,189,248,0.09);font-weight:800' : ''}">
+                    <td style="text-align:center">Tháng ${b.monthNum}</td>
+                    <td class="l" style="font-weight:700">${esc(r[0])}</td>
+                    <td style="text-align:center">${esc(r[1])}</td>
+                    <td style="text-align:center">${esc(r[2])}</td>
+                    <td style="text-align:center">${esc(r[3])}</td>
+                    <td style="text-align:center">${esc(r[4])}</td>
+                    <td style="text-align:center;font-weight:800;color:var(--nui-online)">${esc(r[5])}</td>
+                    <td style="text-align:center;font-weight:800;color:#8b5cf6">${esc(r[6] || '–')}</td>
+                  </tr>`;
+                }).join('')).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } else if (!NUI_GS_STATE.loaded) {
+      talkSummaryHtml = loadingCard('Đang tải dữ liệu Talktime từ sheet "KPI /addon"…');
+    }
+
+    const callPlaceholder = missingDataCard(
+      'Năng suất call TB (Chi tiết theo giờ & ngày)',
+      'Spreadsheet 1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY hiện chưa có tab "KPI online" chứa năng suất call theo khung giờ & từng ngày.',
+      'Thêm tab "KPI online" vào spreadsheet này để hiển thị trực tiếp qua Google Service Account.'
+    );
+    const answerPlaceholder = missingDataCard(
+      'Thời gian trả lời TB',
+      'Chưa có tab/cột dữ liệu Thời gian trả lời TB trong spreadsheet.',
+      'Bổ sung sheet hoặc cột "Thời gian trả lời TB" vào spreadsheet chính.'
+    );
+    const tienHtml = buildTab2TienOnlineHtml();
+
+    return `
+      <div class="nui-channel-block online">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🌐 ONLINE</span><span class="nui-pill-tag online">Hiệu suất &amp; Chất lượng Online</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b> &amp; <b>Chấm call (Tiến)</b> (Google Service Account)</span>
+        </div>
+        <div class="nui-group-label">⚡ Hiệu suất (Online)</div>
+        ${talkSummaryHtml}
+        ${callPlaceholder}
+        ${answerPlaceholder}
+        <div class="nui-group-label">🛡️ Chất lượng (Online)</div>
+        ${tienHtml}
+      </div>
+    `;
+  }
+
+  function buildTab2OfflineBlock() {
+    initOfflineSnapshotLocally();
+    const hasDays = Array.isArray(DAYS) && DAYS.length > 0;
+    let effHtml = '';
+
+    if (!hasDays) {
+      effHtml = NUI_OFFLINE_EFF_STATE.loading
+        ? loadingCard('Đang tải dữ liệu Thang 11 & Thang 12 qua Google Service Account…')
+        : missingDataCard(
+          'TB khách đi/ngày & TB thời gian hỗ trợ/ngày',
+          NUI_OFFLINE_EFF_STATE.error || 'Chưa có dữ liệu check-in Offline từ sheet Thang 11 / Thang 12.',
+          'Kiểm tra quyền truy cập Service Account vào spreadsheet 11DE5jJZCeGppQhzXyLoMKy2bCLO9DnCqqOErBmIm6YU.'
+        );
+    } else {
+      const monthVal = S.month || 'all';
+      const teamRows = typeof filtered === 'function' ? filtered() : DAYS;
+      const effRows = NUI_STATE.tab2OfflineCoach === 'all'
+        ? teamRows
+        : teamRows.filter(d => d.coach === NUI_STATE.tab2OfflineCoach);
+      const tot = typeof agg === 'function' ? agg(effRows) : null;
+      const teamTot = typeof agg === 'function' ? agg(teamRows) : null;
+      const coachList = COACHES.filter(c => S.coach.has(c));
+      const byCoach = coachList.map(c => ({ coach: c, ...agg(teamRows.filter(d => d.coach === c)) })).filter(x => x.days > 0);
+
+      const scGroups = groupBy(effRows, d => d.sc);
+      let bySc = Object.entries(scGroups).map(([sc, ds]) => ({
+        sc,
+        name: SCS[sc] ? SCS[sc].name : sc,
+        nghi: SCS[sc] ? SCS[sc].nghi : false,
+        coach: ds[0].coach,
+        dayRows: [...ds].sort((a, b) => b.d.localeCompare(a.d)),
+        ...agg(ds)
+      }));
+      const sortCfg = NUI_STATE.tab2OfflineSort;
+      bySc.sort((a, b) => {
+        const va = a[sortCfg.k], vb = b[sortCfg.k];
+        if (typeof va === 'string') return sortCfg.dir * va.localeCompare(vb, 'vi');
+        return sortCfg.dir * ((va ?? -1) - (vb ?? -1));
+      });
+      window._sc = bySc;
+
+      const monthOpts = `<option value="all">Tất cả tháng</option>` +
+        (MONTHS || []).map(m => `<option value="${m}" ${m === monthVal ? 'selected' : ''}>Tháng ${m.slice(5)}/${m.slice(0, 4)}</option>`).join('');
+      const coachOpts = `<option value="all">Tất cả Coacher</option>` +
+        COACHES.map(c => `<option value="${esc(c)}" ${NUI_STATE.tab2OfflineCoach === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+
+      const filterBar = `
+        <div class="nui-filter-row" style="justify-content:space-between">
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+            <label>Tháng: <select onchange="nuiOnTab2MonthChange(this.value)">${monthOpts}</select></label>
+            <label>Từ <input type="date" value="${esc(S.from || '')}" onchange="nuiOnTab2DateChange(this.value, null)"> đến <input type="date" value="${esc(S.to || '')}" onchange="nuiOnTab2DateChange(null, this.value)"></label>
+            <label>Coacher: <select onchange="nuiSetTab2OfflineCoach(this.value)">${coachOpts}</select></label>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="nuiExportTab2OfflineCsv()">⬇ Xuất CSV SC</button>
+        </div>
+      `;
+
+      const offCards = tot ? `
+        <div class="nui-kpi-grid">
+          ${kpiCard('🚶 TB Khách Đi / Ngày (ATC/công)', nf(tot.atcPerCong, 2), `Tổng: <b>${n0(tot.atc)}</b> ATC / ${nf(tot.cong, 1)} công`, tot.atcPerCong >= S.target ? '#10b981' : '#f43f5e', `color:${tot.atcPerCong >= S.target ? 'var(--nui-ok)' : 'var(--nui-bad)'}`)}
+          ${kpiCard('⏱️ TB Thời Gian Hỗ Trợ / Ngày', `${nf(tot.hoursPerCong, 2)} giờ`, `TB <b>${nf(tot.minPerAtc, 1)} phút</b> / khách (check-in → out)`, '#f59e0b', 'color:var(--nui-offline)')}
+          ${kpiCard('📅 Tổng Công & Chấm Công', `${nf(tot.cong, 1)} công`, `${n0(tot.days)} ngày có mặt · Đủ 1 công: <b>${n0(tot.full)}</b> (${nf(tot.fullPct, 0)}%) · Nửa công: <b>${n0(tot.half)}</b>`, '#8b5cf6')}
+          ${kpiCard('👥 Quy mô SC Offline', `${n0(tot.nsc)} SC`, `${byCoach.length} team Coacher · Impact: <b>${nf(tot.tvPct, 1)}%</b> · Addon: <b>${nf(tot.addonPerCong, 2)}</b>/công`, '#38bdf8')}
+        </div>
+      ` : '';
+
+      const coachTblHtml = byCoach.length ? `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">👔 Tổng hợp Hiệu suất &amp; Chấm công theo Team Coacher</h4>
+              <div class="nui-card-sub">Tính công chuẩn 0.5 / 1.0 theo quy tắc chấm công</div>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="l">Team Coacher</th>
+                  <th>Số SC</th>
+                  <th>Ngày có mặt</th>
+                  <th>Tổng công</th>
+                  <th>Đủ 1 công</th>
+                  <th>Nửa công</th>
+                  <th>Tổng ATC</th>
+                  <th>TB ATC/ngày</th>
+                  <th>Giờ/công</th>
+                  <th>Phút/ATC</th>
+                  <th>% Impact</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${byCoach.map((c, idx) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                  <td class="l" style="font-weight:700"><span class="dot" style="background:${COLOR[c.coach] || '#60a5fa'}"></span> ${esc(c.coach)}</td>
+                  <td style="text-align:center">${n0(c.nsc)}</td>
+                  <td style="text-align:center">${n0(c.days)}</td>
+                  <td style="text-align:center;font-weight:700">${nf(c.cong, 1)}</td>
+                  <td style="text-align:center;color:var(--nui-ok)">${n0(c.full)}</td>
+                  <td style="text-align:center;color:var(--nui-warn)">${n0(c.half)}</td>
+                  <td style="text-align:center;font-weight:700">${n0(c.atc)}</td>
+                  <td style="text-align:center;font-weight:800;color:${c.atcPerCong >= S.target ? 'var(--nui-ok)' : 'var(--nui-bad)'}">${nf(c.atcPerCong, 2)}</td>
+                  <td style="text-align:center;font-weight:700;color:var(--nui-offline)">${nf(c.hoursPerCong, 2)} h</td>
+                  <td style="text-align:center">${nf(c.minPerAtc, 1)} p</td>
+                  <td style="text-align:center">${nf(c.tvPct, 1)}%</td>
+                </tr>`).join('')}
+              </tbody>
+              ${teamTot ? `<tfoot><tr>
+                <td style="text-align:center">∑</td>
+                <td class="l">TOÀN QUỐC</td>
+                <td style="text-align:center">${n0(teamTot.nsc)}</td>
+                <td style="text-align:center">${n0(teamTot.days)}</td>
+                <td style="text-align:center">${nf(teamTot.cong, 1)}</td>
+                <td style="text-align:center;color:var(--nui-ok)">${n0(teamTot.full)}</td>
+                <td style="text-align:center;color:var(--nui-warn)">${n0(teamTot.half)}</td>
+                <td style="text-align:center">${n0(teamTot.atc)}</td>
+                <td style="text-align:center">${nf(teamTot.atcPerCong, 2)}</td>
+                <td style="text-align:center">${nf(teamTot.hoursPerCong, 2)} h</td>
+                <td style="text-align:center">${nf(teamTot.minPerAtc, 1)} p</td>
+                <td style="text-align:center">${nf(teamTot.tvPct, 1)}%</td>
+              </tr></tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      ` : '';
+
+      const shiftBadge = cs => {
+        const isFull = cs === 'A' || cs === 'C';
+        return `<span class="nui-chip ${isFull ? 'ok' : 'warn'}">Ca ${esc(cs)}</span>`;
+      };
+
+      const sortArrow = k => (sortCfg.k === k ? (sortCfg.dir === 1 ? ' ▲' : ' ▼') : ' ⇅');
+      const scBodyRows = bySc.map((x, idx) => {
+        const small = x.days < S.minDays;
+        const isOpen = NUI_STATE.tab2ExpandedSc === x.sc;
+        const mainRow = `<tr data-sc="${esc(x.sc)}" onclick="nuiToggleTab2ScDetail(this.dataset.sc)" style="cursor:pointer;${small ? 'opacity:0.55;' : ''}${isOpen ? 'background:rgba(56,189,248,0.08);' : ''}" title="Bấm để xem chi tiết chấm công từng ngày (Ca A/B/C/D/E/F)">
+          <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+          <td class="l" style="font-weight:700">${isOpen ? '▾ ' : '▸ '}${esc(x.name)}${x.nghi ? ' <span class="nui-chip bad">nghỉ</span>' : ''}${small ? ` <span class="nui-chip warn">&lt;${S.minDays}d</span>` : ''}</td>
+          <td class="l"><span class="dot" style="background:${COLOR[x.coach] || '#60a5fa'}"></span> ${esc(x.coach)}</td>
+          <td style="text-align:center">${n0(x.days)}</td>
+          <td style="text-align:center;font-weight:700">${nf(x.cong, 1)}</td>
+          <td style="text-align:center;color:var(--nui-ok)">${n0(x.full)}</td>
+          <td style="text-align:center;color:var(--nui-warn)">${n0(x.half)}</td>
+          <td style="text-align:center;font-weight:700">${n0(x.atc)}</td>
+          <td style="text-align:center;font-weight:800;color:${x.atcPerCong >= S.target ? 'var(--nui-ok)' : 'var(--nui-bad)'}">${nf(x.atcPerCong, 2)}</td>
+          <td style="text-align:center;font-weight:700;color:var(--nui-offline)">${nf(x.hoursPerCong, 2)} h</td>
+          <td style="text-align:center">${nf(x.minPerAtc, 1)} p</td>
+          <td style="text-align:center">${nf(x.tvPct, 1)}%</td>
+          <td style="text-align:center">${nf(x.addonPerCong, 2)}</td>
+        </tr>`;
+        if (!isOpen) return mainRow;
+        const detailHtml = `
+          <tr>
+            <td colspan="13" style="padding:10px 14px;background:rgba(15,23,42,0.22)">
+              <div style="font-size:12px;font-weight:700;margin-bottom:8px;color:var(--nui-accent)">📅 Chi tiết chấm công từng ngày — ${esc(x.name)} (${x.dayRows.length} ngày)</div>
+              <div class="nui-table-wrap" style="max-height:280px">
+                <table class="nui-table">
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th>Mã ca</th>
+                      <th>Công</th>
+                      <th>Số ATC</th>
+                      <th>Check-in đầu</th>
+                      <th>Check-out cuối</th>
+                      <th>Giờ làm thực tế</th>
+                      <th>Impact</th>
+                      <th>Addon</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${x.dayRows.map(d => `<tr>
+                      <td style="text-align:center;font-weight:700">${esc(d.d)}</td>
+                      <td style="text-align:center">${shiftBadge(d.cs)}</td>
+                      <td style="text-align:center;font-weight:800;color:${d.c === 1 ? 'var(--nui-ok)' : 'var(--nui-warn)'}">${nf(d.c, 1)}</td>
+                      <td style="text-align:center;font-weight:700">${n0(d.n)}</td>
+                      <td style="text-align:center">${hhmm(d.fi)}</td>
+                      <td style="text-align:center">${d.lo >= 0 ? hhmm(d.lo) : '–'}</td>
+                      <td style="text-align:center">${nf(d.w / 60, 2)} h</td>
+                      <td style="text-align:center">${n0(d.impact)}</td>
+                      <td style="text-align:center">${n0(d.addon)}</td>
+                    </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </td>
+          </tr>
+        `;
+        return mainRow + detailHtml;
+      }).join('');
+
+      effHtml = `
+        ${filterBar}
+        ${offCards}
+        <div class="nui-grid-2">
+          <div class="nui-card" style="background:var(--nui-surface-2)">
+            <div class="nui-card-head"><h4 class="nui-card-title">🚶 1. TB Khách đi / ngày theo Team</h4></div>
+            <div class="nui-chart-wrap"><canvas id="nuiChartOfflineAtc"></canvas></div>
+          </div>
+          <div class="nui-card" style="background:var(--nui-surface-2)">
+            <div class="nui-card-head"><h4 class="nui-card-title">⏱️ 2. TB Thời gian hỗ trợ / ngày theo Team</h4></div>
+            <div class="nui-chart-wrap"><canvas id="nuiChartOfflineHours"></canvas></div>
+          </div>
+        </div>
+        ${coachTblHtml}
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Chi tiết Hiệu suất &amp; Chấm công từng SC Offline (${bySc.length} nhân sự)</h4>
+              <div class="nui-card-sub">Bấm vào một dòng SC để xem chi tiết chấm công từng ngày</div>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="l" style="cursor:pointer" onclick="nuiSortTab2Offline('name')">Nhân sự SC${sortArrow('name')}</th>
+                  <th class="l" style="cursor:pointer" onclick="nuiSortTab2Offline('coach')">Coacher${sortArrow('coach')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('days')">Ngày có mặt${sortArrow('days')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('cong')">Tổng công${sortArrow('cong')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('full')">Đủ 1 công${sortArrow('full')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('half')">Nửa công${sortArrow('half')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('atc')">Tổng ATC${sortArrow('atc')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('atcPerCong')">TB ATC/ngày${sortArrow('atcPerCong')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('hoursPerCong')">Giờ/công${sortArrow('hoursPerCong')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('minPerAtc')">Phút/ATC${sortArrow('minPerAtc')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('tvPct')">% Impact${sortArrow('tvPct')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2Offline('addonPerCong')">Addon/công${sortArrow('addonPerCong')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${scBodyRows || '<tr><td colspan="13" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu trong khoảng ngày này</td></tr>'}
+              </tbody>
+              ${tot && bySc.length ? `<tfoot><tr>
+                <td style="text-align:center">∑</td>
+                <td class="l">TỔNG / TB</td>
+                <td></td>
+                <td style="text-align:center">${n0(tot.days)}</td>
+                <td style="text-align:center">${nf(tot.cong, 1)}</td>
+                <td style="text-align:center;color:var(--nui-ok)">${n0(tot.full)}</td>
+                <td style="text-align:center;color:var(--nui-warn)">${n0(tot.half)}</td>
+                <td style="text-align:center">${n0(tot.atc)}</td>
+                <td style="text-align:center">${nf(tot.atcPerCong, 2)}</td>
+                <td style="text-align:center">${nf(tot.hoursPerCong, 2)} h</td>
+                <td style="text-align:center">${nf(tot.minPerAtc, 1)} p</td>
+                <td style="text-align:center">${nf(tot.tvPct, 1)}%</td>
+                <td style="text-align:center">${nf(tot.addonPerCong, 2)}</td>
+              </tr></tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    const distancePlaceholder = missingDataCard(
+      'Quãng đường di chuyển TB',
+      'Chưa có cột quãng đường (km) hoặc tọa độ GPS trong dữ liệu check-in.',
+      'Bổ sung cột Quãng đường di chuyển vào sheet dữ liệu nếu muốn theo dõi km/ngày.'
+    );
+    const kiemSoatActHtml = buildTab2AtcOfflineHtml();
+    const auditActPlaceholder = missingDataCard(
+      'Audit ACT',
+      'Chưa có tab Audit ACT trong spreadsheet.',
+      'Thêm tab Audit ACT vào file Google Sheet để kết nối trực tiếp qua Service Account.'
+    );
+
+    return `
+      <div class="nui-channel-block offline">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🏢 OFFLINE</span><span class="nui-pill-tag offline">Hiệu suất &amp; Chất lượng Offline</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>Thang 11</b> &amp; <b>Thang 12</b> + Kiểm Soát ACT (Google Service Account)</span>
+        </div>
+        <div class="nui-group-label">⚡ Hiệu suất (Offline)</div>
+        ${effHtml}
+        ${distancePlaceholder}
+        <div class="nui-group-label">🛡️ Chất lượng (Offline)</div>
+        ${kiemSoatActHtml}
+        ${auditActPlaceholder}
+      </div>
+    `;
+  }
+
+  function buildTab2AtcOfflineHtml() {
+    const namRaw = typeof ATC_OFFLINE_STATE !== 'undefined' ? (ATC_OFFLINE_STATE.nam || []) : [];
+    const bacRaw = typeof ATC_OFFLINE_STATE !== 'undefined' ? (ATC_OFFLINE_STATE.bac || []) : [];
+    if (!namRaw.length && !bacRaw.length) {
+      return loadingCard('Đang tải dữ liệu Kiểm Soát ACT Offline qua Google Service Account…');
+    }
+
+    const months = new Set();
+    [...namRaw, ...bacRaw].forEach(r => { if (r.checkinMonth) months.add(r.checkinMonth); });
+    const sortedMonths = Array.from(months).sort((a, b) => b.localeCompare(a));
+
+    const filterFn = list => list.filter(r => {
+      if (NUI_STATE.tab2AtcMonth !== 'all' && r.checkinMonth !== NUI_STATE.tab2AtcMonth) return false;
+      if (NUI_STATE.tab2AtcStatus === 'dat' && !r.dat) return false;
+      if (NUI_STATE.tab2AtcStatus === 'khongdat' && !r.khongDat) return false;
+      if (NUI_STATE.tab2AtcStatus === 'pending' && (r.dat || r.khongDat)) return false;
+      if (NUI_STATE.tab2AtcQuery) {
+        const hay = `${r.retailerId} ${r.staffName} ${r.lyDo} ${r.checkinTime}`.toLowerCase();
+        if (!hay.includes(NUI_STATE.tab2AtcQuery.toLowerCase())) return false;
+      }
+      return true;
+    });
+
+    const fNam = filterFn(namRaw);
+    const fBac = filterFn(bacRaw);
+    const combined = [
+      ...(NUI_STATE.tab2AtcRegion === 'bac' ? [] : fNam.map(r => ({ ...r, region: 'Miền Nam' }))),
+      ...(NUI_STATE.tab2AtcRegion === 'nam' ? [] : fBac.map(r => ({ ...r, region: 'Miền Bắc' })))
+    ];
+    const stats = typeof computeAtcStaffStats === 'function' ? computeAtcStaffStats(combined) : { staffList: [], total: 0, datCount: 0, khongDatCount: 0, pendingCount: 0, datPct: 0 };
+    const staffSorted = [...stats.staffList].sort((a, b) => b.datPct - a.datPct);
+    const monthOpts = `<option value="all">Tất cả tháng check-in</option>` +
+      sortedMonths.map(ym => `<option value="${esc(ym)}" ${NUI_STATE.tab2AtcMonth === ym ? 'selected' : ''}>${esc(_formatAtcMonthLabel(ym))}</option>`).join('');
+
+    return `
+      <div class="nui-card" style="background:var(--nui-surface-2)">
+        <div class="nui-card-head">
+          <div>
+            <h4 class="nui-card-title">🛡️ Kiểm soát ACT (Miền Nam &amp; Miền Bắc)</h4>
+            <div class="nui-card-sub">Đọc trực tiếp qua Google Service Account · Tổng hợp Đạt / Không đạt</div>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="exportAtcOfflineAllCsv()">⬇ Xuất CSV Kiểm Soát ACT</button>
+        </div>
+        <div class="nui-filter-row" style="margin-bottom:12px">
+          <label>Miền: <select onchange="nuiSetAtcFilter('region', this.value)">
+            <option value="all" ${NUI_STATE.tab2AtcRegion === 'all' ? 'selected' : ''}>Cả 2 miền</option>
+            <option value="nam" ${NUI_STATE.tab2AtcRegion === 'nam' ? 'selected' : ''}>Miền Nam</option>
+            <option value="bac" ${NUI_STATE.tab2AtcRegion === 'bac' ? 'selected' : ''}>Miền Bắc</option>
+          </select></label>
+          <label>Tháng: <select onchange="nuiSetAtcFilter('month', this.value)">${monthOpts}</select></label>
+          <label>Trạng thái: <select onchange="nuiSetAtcFilter('status', this.value)">
+            <option value="all" ${NUI_STATE.tab2AtcStatus === 'all' ? 'selected' : ''}>Tất cả</option>
+            <option value="dat" ${NUI_STATE.tab2AtcStatus === 'dat' ? 'selected' : ''}>Đạt</option>
+            <option value="khongdat" ${NUI_STATE.tab2AtcStatus === 'khongdat' ? 'selected' : ''}>Không đạt</option>
+            <option value="pending" ${NUI_STATE.tab2AtcStatus === 'pending' ? 'selected' : ''}>Chờ KS</option>
+          </select></label>
+          <input id="nuiInp_tab2Atc" type="text" placeholder="🔍 Retailer ID, nhân sự, lý do..." value="${esc(NUI_STATE.tab2AtcQuery)}" oninput="nuiSetAtcFilter('query', this.value)" style="width:210px;font-size:12px;padding:5px 9px">
+        </div>
+        <div class="nui-kpi-grid" style="margin-bottom:12px">
+          ${kpiCard('📋 Tổng lượt ACT', n0(stats.total), `Nam: <b>${n0(fNam.length)}</b> · Bắc: <b>${n0(fBac.length)}</b>`, '#38bdf8')}
+          ${kpiCard('✓ Số lượt Đạt', n0(stats.datCount), `Tỷ lệ đạt: <b style="color:var(--nui-ok)">${stats.datPct.toFixed(1)}%</b>`, '#10b981', 'color:var(--nui-ok)')}
+          ${kpiCard('✕ Không đạt', n0(stats.khongDatCount), `Tỷ lệ lỗi: <b style="color:var(--nui-bad)">${stats.total ? ((stats.khongDatCount / stats.total) * 100).toFixed(1) : '0.0'}%</b>`, '#f43f5e', 'color:var(--nui-bad)')}
+          ${kpiCard('⏳ Chờ kiểm soát', n0(stats.pendingCount), 'Chưa đánh dấu Đạt / Không đạt', '#f59e0b')}
+        </div>
+        <div class="nui-grid-2">
+          <div class="nui-table-wrap" style="max-height:360px">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">Nhân sự</th><th>Tổng</th><th>Đạt</th><th>Không đạt</th><th>Chờ</th><th>% Đạt</th></tr></thead>
+              <tbody>${staffSorted.map((s, i) => `<tr>
+                <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                <td class="l" style="font-weight:700">${esc(s.staffName)}</td>
+                <td style="text-align:center;font-weight:700">${n0(s.total)}</td>
+                <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(s.datCount)}</td>
+                <td style="text-align:center;color:var(--nui-bad);font-weight:700">${n0(s.khongDatCount)}</td>
+                <td style="text-align:center;color:var(--nui-mut)">${n0(s.pendingCount)}</td>
+                <td style="text-align:center"><span class="nui-chip ${s.datPct >= 80 ? 'ok' : (s.datPct >= 50 ? 'warn' : 'bad')}">${s.datPct.toFixed(1)}%</span></td>
+              </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div class="nui-table-wrap" style="max-height:360px">
+            <table class="nui-table">
+              <thead><tr><th>Miền</th><th>Retailer ID</th><th class="l">Nhân sự</th><th>Check-in</th><th>Kết quả</th><th class="l">Lý do không đạt</th><th>Ngày KS</th></tr></thead>
+              <tbody>${combined.slice(0, 120).map(r => {
+                const st = r.dat ? '<span class="nui-chip ok">✓ Đạt</span>' : (r.khongDat ? '<span class="nui-chip bad">✕ Không đạt</span>' : '<span class="nui-chip warn">⏳ Chờ KS</span>');
+                return `<tr>
+                  <td style="text-align:center"><span class="nui-chip info">${esc(r.region)}</span></td>
+                  <td style="text-align:center;font-weight:700">${esc(r.retailerId)}</td>
+                  <td class="l" style="font-weight:600">${esc(r.staffName)}</td>
+                  <td style="text-align:center">${esc(r.checkinTime)}</td>
+                  <td style="text-align:center">${st}</td>
+                  <td class="l" style="color:var(--nui-mut);white-space:normal;min-width:180px">${esc(r.lyDo || '–')}</td>
+                  <td style="text-align:center">${esc(r.ngayKiemSoat || '–')}</td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function drawTab2OfflineCharts() {
+    if (!Array.isArray(DAYS) || !DAYS.length || typeof filtered !== 'function') return;
+    const rows = filtered();
+    const byCoach = COACHES.filter(c => S.coach.has(c)).map(c => ({ coach: c, ...agg(rows.filter(d => d.coach === c)) })).filter(x => x.days > 0);
+    if (!byCoach.length) return;
+    makeNuiChart('nuiChartOfflineAtc', {
+      type: 'bar',
+      data: {
+        labels: byCoach.map(x => x.coach),
+        datasets: [
+          { label: 'TB khách đi / ngày', data: byCoach.map(x => +(x.atcPerCong || 0).toFixed(2)), backgroundColor: byCoach.map(x => COLOR[x.coach] || '#38bdf8'), borderRadius: 6 }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+    });
+    makeNuiChart('nuiChartOfflineHours', {
+      type: 'bar',
+      data: { labels: byCoach.map(x => x.coach), datasets: [{ label: 'TB giờ hỗ trợ / ngày', data: byCoach.map(x => +(x.hoursPerCong || 0).toFixed(2)), backgroundColor: '#f59e0b', borderRadius: 6 }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+    });
+  }
+
+  window.nuiOnTab2MonthChange = function (m) {
+    NUI_STATE.tab2UserFiltered = true;
+    S.month = m;
+    if (m === 'all') { S.from = DATES[0] || ''; S.to = DATES[DATES.length - 1] || ''; }
+    else { const md = DATES.filter(d => d.startsWith(m)); if (md.length) { S.from = md[0]; S.to = md[md.length - 1]; } }
+    renderActiveNewUiTab();
+  };
+  window.nuiOnTab2DateChange = function (f, t) {
+    NUI_STATE.tab2UserFiltered = true;
+    if (f !== null) S.from = f;
+    if (t !== null) S.to = t;
+    renderActiveNewUiTab();
+  };
+  window.nuiSetTab2OfflineCoach = function (c) { NUI_STATE.tab2OfflineCoach = c || 'all'; renderActiveNewUiTab(); };
+  window.nuiSortTab2Offline = function (k) {
+    if (NUI_STATE.tab2OfflineSort.k === k) NUI_STATE.tab2OfflineSort.dir = -NUI_STATE.tab2OfflineSort.dir;
+    else { NUI_STATE.tab2OfflineSort.k = k; NUI_STATE.tab2OfflineSort.dir = (k === 'name' || k === 'coach') ? 1 : -1; }
+    renderActiveNewUiTab();
+  };
+  window.nuiOnTab2TargetChange = function (v) { S.target = parseFloat(v) || 0; renderActiveNewUiTab(); };
+  window.nuiOnTab2MinDaysChange = function (v) { S.minDays = Math.max(1, parseInt(v, 10) || 1); renderActiveNewUiTab(); };
+  window.nuiToggleTab2ScDetail = function (sc) {
+    NUI_STATE.tab2ExpandedSc = (NUI_STATE.tab2ExpandedSc === sc) ? '' : sc;
+    renderActiveNewUiTab();
+  };
+  window.nuiExportTab2OfflineCsv = function () {
+    const rows = window._sc || [];
+    const head = ['STT', 'Nhân sự SC', 'Coacher', 'Ngày có mặt', 'Tổng công', 'Đủ 1 công', 'Nửa công', 'Tổng ATC', 'TB ATC/ngày', 'Giờ/công', 'Phút/ATC', '% Impact', 'Addon/công'];
+    const lines = [head].concat(rows.map((s, i) => [
+      i + 1, s.name, s.coach, s.days, nf(s.cong, 1), s.full, s.half, s.atc,
+      nf(s.atcPerCong, 2), nf(s.hoursPerCong, 2), nf(s.minPerAtc, 1), nf(s.tvPct, 1), nf(s.addonPerCong, 2)
+    ]));
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `hieu_suat_cham_cong_sc_offline_${S.month || 'all'}.csv`;
+    a.click();
+  };
+  window.nuiSetAtcFilter = function (f, v) {
+    if (f === 'region') NUI_STATE.tab2AtcRegion = v;
+    else if (f === 'month') NUI_STATE.tab2AtcMonth = v;
+    else if (f === 'status') NUI_STATE.tab2AtcStatus = v;
+    else if (f === 'query') NUI_STATE.tab2AtcQuery = v;
+    renderActiveNewUiTab();
+  };
+
+  /* ========================================================================
+     TAB 3: KPI (6, KPI -> Online & Offline)
+     ======================================================================== */
+  function renderTab3Kpi(body) {
+    if (!NUI_GS_STATE.loaded) {
+      body.innerHTML = loadingCard('Đang tải dữ liệu KPI từ sheet "KPI /addon" & "Dữ liệu KPI"…');
+      return;
+    }
+
+    const blocks = NUI_GS_STATE.kpiAddonBlocks || [];
+    // Giữ thứ tự từ cuối sheet lên đầu (block mới thêm ở dưới cùng là mặc định)
+    const availMonths = [];
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      if (!availMonths.includes(blocks[i].monthNum)) availMonths.push(blocks[i].monthNum);
+    }
+    const activeMonth = (NUI_STATE.tab3Month && availMonths.includes(NUI_STATE.tab3Month))
+      ? NUI_STATE.tab3Month
+      : (availMonths[0] || 11);
+
+    const onlineSumBlock = blocks.find(b => b.channel === 'online' && b.monthNum === activeMonth) || blocks.filter(b => b.channel === 'online').slice(-1)[0];
+    const offlineSumBlock = blocks.find(b => b.channel === 'offline' && b.monthNum === activeMonth) || blocks.filter(b => b.channel === 'offline').slice(-1)[0];
+
+    const ch = NUI_STATE.tab3Channel === 'offline' ? 'offline' : 'online';
+    const monthPills = availMonths.map(m =>
+      `<button type="button" class="pill${m === activeMonth ? ' on' : ''}" onclick="nuiSetTab3Month(${m})">Tháng ${m}</button>`
+    ).join('');
+
+    const subBar = `
+      <div class="nui-subbar">
+        <div class="nui-seg-group">
+          <button type="button" class="nui-seg-btn is-online${ch === 'online' ? ' active' : ''}" onclick="nuiSetTab3Channel('online')">🌐 KPI Online</button>
+          <button type="button" class="nui-seg-btn is-offline${ch === 'offline' ? ' active' : ''}" onclick="nuiSetTab3Channel('offline')">🏢 KPI Offline</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span style="font-size:12px;color:var(--nui-mut);font-weight:700">Tháng tổng hợp:</span>
+          ${monthPills}
+        </div>
+      </div>
+    `;
+
+    const onTot = onlineSumBlock?.totalRow;
+    const offTot = offlineSumBlock?.totalRow;
+    const summaryCards = `
+      <div class="nui-kpi-grid">
+        ${kpiCard(`🌐 KPI Team Online (T${onlineSumBlock?.monthNum || activeMonth})`, onTot ? esc(onTot[5]) : '–', onTot ? `${onTot[1]} nhân sự · Điểm tổng: ${esc(onTot[3])}` : '', '#0ea5e9')}
+        ${kpiCard(`🏢 KPI Team Offline (T${offlineSumBlock?.monthNum || activeMonth})`, offTot ? esc(offTot[5]) : '–', offTot ? `${offTot[1]} nhân sự · Điểm tổng: ${esc(offTot[3])}${offTot[6] ? ' · Impact: ' + esc(offTot[6]) : ''}` : '', '#f59e0b')}
+        ${kpiCard('⏱️ Talktime TB Online', onTot && onTot[6] ? esc(onTot[6]) : '–', 'Từ sheet KPI /addon', '#8b5cf6')}
+        ${kpiCard('🛡️ Tỷ lệ SLA Offline', offTot && offTot[7] ? esc(offTot[7]) : '–', 'Trung bình toàn quốc', '#10b981')}
+      </div>
+    `;
+
+    const html = ch === 'offline'
+      ? buildTab3OfflineBlock(offlineSumBlock)
+      : buildTab3OnlineBlock(onlineSumBlock);
+
+    body.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">${subBar}${summaryCards}${html}</div>`;
+  }
+
+  window.nuiSetTab3Channel = function (ch) { NUI_STATE.tab3Channel = ch; renderActiveNewUiTab(); };
+  window.nuiSetTab3Month = function (m) { NUI_STATE.tab3Month = m; renderActiveNewUiTab(); };
+  window.nuiSetTab3OnlineSearch = function (v) { NUI_STATE.tab3OnlineSearch = v || ''; renderActiveNewUiTab(); };
+  window.nuiSetTab3OfflineCoach = function (v) { NUI_STATE.tab3OfflineCoach = v || 'all'; renderActiveNewUiTab(); };
+  window.nuiSetTab3OfflineSearch = function (v) { NUI_STATE.tab3OfflineSearch = v || ''; renderActiveNewUiTab(); };
+  window.nuiSortTab3Offline = function (k) {
+    if (NUI_STATE.tab3OfflineSort.k === k) NUI_STATE.tab3OfflineSort.dir = -NUI_STATE.tab3OfflineSort.dir;
+    else { NUI_STATE.tab3OfflineSort.k = k; NUI_STATE.tab3OfflineSort.dir = (k === 'name' || k === 'coach') ? 1 : -1; }
+    renderActiveNewUiTab();
+  };
+
+  function buildTab3OnlineBlock(sumBlock) {
+    let sumTbl = '';
+    if (sumBlock) {
+      const headers = sumBlock.headers || [];
+      sumTbl = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">🌐 ${esc(sumBlock.title)}</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>KPI /addon</b></div>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th>${headers.map((h, i) => `<th class="${i === 0 ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${sumBlock.rows.map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  ${headers.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="${c === 0 ? 'font-weight:700' : 'text-align:center'}">${esc(r[c] || '–')}</td>`).join('')}
+                </tr>`).join('')}
+              </tbody>
+              ${sumBlock.totalRow ? `<tfoot><tr><td style="text-align:center">★</td>${headers.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="text-align:${c === 0 ? 'left' : 'center'}">${esc(sumBlock.totalRow[c] || '–')}</td>`).join('')}</tr></tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    const det = NUI_GS_STATE.kpiOnlineDetail;
+    let detailTbl = '';
+    if (det && det.rows.length) {
+      const q = (NUI_STATE.tab3OnlineSearch || '').trim().toLowerCase();
+      const filtered = det.rows.filter(r => !q || r.some(c => String(c || '').toLowerCase().includes(q)));
+      detailTbl = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Chi tiết KPI từng nhân sự Team Online (${filtered.length} nhân sự)</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>Dữ liệu KPI</b> (Google Service Account)</div>
+            </div>
+            <input id="nuiInp_tab3Online" type="text" placeholder="🔍 Tìm nhân sự Online..." value="${esc(NUI_STATE.tab3OnlineSearch)}" oninput="nuiSetTab3OnlineSearch(this.value)" style="width:175px;font-size:12px;padding:5px 9px">
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th>${det.headers.map((h, i) => `<th class="${i === 3 ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${filtered.map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  ${det.headers.map((_, c) => {
+                    const val = r[c] || '–';
+                    const isPct = String(val).includes('%');
+                    const pctNum = isPct ? parseVnPct(val) : null;
+                    let st = c === 3 ? 'font-weight:700' : 'text-align:center';
+                    if (pctNum != null) {
+                      st += `;font-weight:800;color:${pctNum >= 100 ? 'var(--nui-ok)' : (pctNum >= 80 ? 'var(--nui-warn)' : 'var(--nui-bad)')}`;
+                    }
+                    return `<td class="${c === 3 ? 'l' : ''}" style="${st}">${esc(val)}</td>`;
+                  }).join('')}
+                </tr>`).join('') || `<tr><td colspan="${det.headers.length + 1}" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu phù hợp</td></tr>`}
+              </tbody>
+              ${det.totalRow ? `<tfoot><tr><td style="text-align:center">∑</td>${det.headers.map((_, c) => `<td class="${c === 3 ? 'l' : ''}" style="text-align:${c === 3 ? 'left' : 'center'}">${esc(det.totalRow[c] || '')}</td>`).join('')}</tr></tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="nui-channel-block online">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🌐 KPI ONLINE</span><span class="nui-pill-tag online">Team Online</span></h3>
+        </div>
+        ${sumTbl}
+        ${detailTbl}
+      </div>
+    `;
+  }
+
+  function buildTab3OfflineBlock(sumBlock) {
+    let sumTbl = '';
+    if (sumBlock) {
+      const headers = sumBlock.headers || [];
+      sumTbl = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">🏢 ${esc(sumBlock.title)}</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>KPI /addon</b></div>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th>${headers.map((h, i) => `<th class="${i === 0 ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${sumBlock.rows.map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  ${headers.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="${c === 0 ? 'font-weight:700' : 'text-align:center'}">${esc(r[c] || '–')}</td>`).join('')}
+                </tr>`).join('')}
+              </tbody>
+              ${sumBlock.totalRow ? `<tfoot><tr><td style="text-align:center">★</td>${headers.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="text-align:${c === 0 ? 'left' : 'center'}">${esc(sumBlock.totalRow[c] || '–')}</td>`).join('')}</tr></tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    const det = NUI_GS_STATE.kpiOfflineDetail;
+    let detailTbl = '';
+    if (det && det.rows.length) {
+      const q = (NUI_STATE.tab3OfflineSearch || '').trim().toLowerCase();
+      const coaches = [...new Set(det.rows.map(r => String(r[2] || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'vi'));
+      const coachOpts = `<option value="all">Tất cả Coacher</option>` +
+        coaches.map(c => `<option value="${esc(c)}" ${NUI_STATE.tab3OfflineCoach === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+
+      let list = det.rows.map(r => ({
+        name: String(r[0] || '').trim(),
+        level: String(r[1] || '').trim(),
+        coach: String(r[2] || '').trim(),
+        daLam: parseVnNumber(r[3]),
+        actImpact: parseVnNumber(r[4]),
+        pctActive: parseVnPct(r[5]) || 0,
+        kpiActive: parseVnNumber(r[6]),
+        active: parseVnNumber(r[7]),
+        pctKpiActive: parseVnPct(r[8]) || 0,
+        kpiTong: parseVnNumber(r[9]),
+        tongDiem: parseVnNumber(r[10]),
+        pctDiemTong: parseVnPct(r[11]) || 0,
+        kpiAddon: parseVnNumber(r[12]),
+        diemAddon: parseVnNumber(r[13]),
+        pctDiemAddon: parseVnPct(r[14]) || 0,
+        sla: parseVnPct(r[15]) || 0
+      })).filter(it => {
+        if (NUI_STATE.tab3OfflineCoach !== 'all' && it.coach !== NUI_STATE.tab3OfflineCoach) return false;
+        if (q && !it.name.toLowerCase().includes(q) && !it.coach.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const sortCfg = NUI_STATE.tab3OfflineSort;
+      list.sort((a, b) => {
+        const va = a[sortCfg.k], vb = b[sortCfg.k];
+        if (typeof va === 'string') return sortCfg.dir * va.localeCompare(vb, 'vi');
+        return sortCfg.dir * ((va ?? -1) - (vb ?? -1));
+      });
+      const sortArrow = k => (sortCfg.k === k ? (sortCfg.dir === 1 ? ' ▲' : ' ▼') : ' ⇅');
+
+      detailTbl = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Chi tiết KPI từng SC Offline (${list.length} / ${det.rows.length} SC)</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>Dữ liệu KPI</b> (Google Service Account) · Bấm tiêu đề cột để sắp xếp</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <select onchange="nuiSetTab3OfflineCoach(this.value)" style="font-size:12px;padding:5px 9px">${coachOpts}</select>
+              <input id="nuiInp_tab3Offline" type="text" placeholder="🔍 Tìm SC Offline..." value="${esc(NUI_STATE.tab3OfflineSearch)}" oninput="nuiSetTab3OfflineSearch(this.value)" style="width:160px;font-size:12px;padding:5px 9px">
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="l" style="cursor:pointer" onclick="nuiSortTab3Offline('name')">Tên SC${sortArrow('name')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('level')">Level${sortArrow('level')}</th>
+                  <th class="l" style="cursor:pointer" onclick="nuiSortTab3Offline('coach')">Coacher${sortArrow('coach')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('daLam')">Đã làm${sortArrow('daLam')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('actImpact')">Act impact${sortArrow('actImpact')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('pctActive')">% active${sortArrow('pctActive')}</th>
+                  <th>Active / KPI</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('pctKpiActive')">% KPI active${sortArrow('pctKpiActive')}</th>
+                  <th>Điểm / KPI</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('pctDiemTong')">% Điểm tổng${sortArrow('pctDiemTong')}</th>
+                  <th>Addon / KPI</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('pctDiemAddon')">% Điểm addon${sortArrow('pctDiemAddon')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab3Offline('sla')">% Đạt SLA${sortArrow('sla')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map((it, idx) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                  <td class="l" style="font-weight:700">${esc(it.name)}</td>
+                  <td style="text-align:center"><span class="nui-chip info">${esc(it.level)}</span></td>
+                  <td class="l">${esc(it.coach)}</td>
+                  <td style="text-align:right">${n0(it.daLam)}</td>
+                  <td style="text-align:right">${n0(it.actImpact)}</td>
+                  <td style="text-align:right">${it.pctActive.toFixed(2)}%</td>
+                  <td style="text-align:right">${n0(it.active)} / ${n0(it.kpiActive)}</td>
+                  <td style="text-align:right;font-weight:800;color:${it.pctKpiActive >= 100 ? 'var(--nui-ok)' : 'var(--nui-warn)'}">${it.pctKpiActive.toFixed(2)}%</td>
+                  <td style="text-align:right">${n0(it.tongDiem)} / ${n0(it.kpiTong)}</td>
+                  <td style="text-align:right;font-weight:800;color:var(--nui-online)">${it.pctDiemTong.toFixed(2)}%</td>
+                  <td style="text-align:right">${n0(it.diemAddon)} / ${n0(it.kpiAddon)}</td>
+                  <td style="text-align:right;font-weight:800;color:var(--nui-offline)">${it.pctDiemAddon.toFixed(2)}%</td>
+                  <td style="text-align:right;font-weight:700;color:${it.sla >= 95 ? 'var(--nui-ok)' : 'var(--nui-warn)'}">${it.sla.toFixed(2)}%</td>
+                </tr>`).join('') || '<tr><td colspan="14" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu phù hợp</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="nui-channel-block offline">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🏢 KPI OFFLINE</span><span class="nui-pill-tag offline">Team Offline</span></h3>
+        </div>
+        ${sumTbl}
+        ${detailTbl}
+      </div>
+    `;
+  }
+
+  /* ========================================================================
+     TAB 4: ACTIVE RATE & MỤC TIÊU & IMPACT
+     ======================================================================== */
+  function renderTab4ActiveMucTieuImpact(body) {
+    const validSecs = ['active', 'khachkymoi', 'muctieu', 'offline', 'online'];
+    const sec = validSecs.includes(NUI_STATE.tab4Section) ? NUI_STATE.tab4Section : 'active';
+    const subBar = `
+      <div class="nui-subbar">
+        <div class="nui-seg-group">
+          <button type="button" class="nui-seg-btn${sec === 'active' ? ' active' : ''}" onclick="nuiSetTab4Section('active')">🔵 Active</button>
+          <button type="button" class="nui-seg-btn${sec === 'khachkymoi' ? ' active' : ''}" onclick="nuiSetTab4Section('khachkymoi')">🆕 Khách ký mới</button>
+          <button type="button" class="nui-seg-btn${sec === 'muctieu' ? ' active' : ''}" onclick="nuiSetTab4Section('muctieu')">🎯 Mục tiêu</button>
+          <button type="button" class="nui-seg-btn is-offline${sec === 'offline' ? ' active' : ''}" onclick="nuiSetTab4Section('offline')">🏢 Offline Impact</button>
+          <button type="button" class="nui-seg-btn is-online${sec === 'online' ? ' active' : ''}" onclick="nuiSetTab4Section('online')">🌐 Online Impact</button>
+        </div>
+        <div style="font-size:12px;color:var(--nui-mut)">Active · Khách ký mới · Mục tiêu · Offline &amp; Online Impact</div>
+      </div>
+    `;
+
+    let html = '';
+    if (sec === 'active') html = buildTab4ActiveBlock();
+    else if (sec === 'khachkymoi') html = buildTab4KhachKyMoiBlock();
+    else if (sec === 'muctieu') html = buildTab4MucTieuBlock();
+    else if (sec === 'offline') html = buildTab4OfflineImpactBlock();
+    else if (sec === 'online') html = buildTab4OnlineImpactBlock();
+
+    body.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">${subBar}${html}</div>`;
+
+    if (sec === 'active') drawTab4ActiveChart();
+    if (sec === 'khachkymoi') drawTab4KhachKyMoiChart();
+    if (sec === 'online') drawTab4OnlineImpactChart();
+  }
+
+  window.nuiSetTab4Section = function (s) { NUI_STATE.tab4Section = s; renderActiveNewUiTab(); };
+  window.nuiSetTab4ProvinceSearch = function (v) { NUI_STATE.tab4ProvinceSearch = v || ''; renderActiveNewUiTab(); };
+  window.nuiSelectImpactMonth = function (k) { NUI_STATE.tab4ImpactMonth = k; renderActiveNewUiTab(); };
+  window.nuiSortTab4Active = function (k) {
+    if (NUI_STATE.tab4ActiveSort.k === k) {
+      NUI_STATE.tab4ActiveSort.dir = -NUI_STATE.tab4ActiveSort.dir;
+    } else {
+      NUI_STATE.tab4ActiveSort.k = k;
+      NUI_STATE.tab4ActiveSort.dir = k === 'mNum' ? 1 : -1;
+    }
+    renderActiveNewUiTab();
+  };
+  window.nuiSortTab4OnlineMonth = function (colIdx) {
+    if (NUI_STATE.tab4OnlineMonthSort.k === colIdx) {
+      NUI_STATE.tab4OnlineMonthSort.dir = -NUI_STATE.tab4OnlineMonthSort.dir;
+    } else {
+      NUI_STATE.tab4OnlineMonthSort.k = colIdx;
+      NUI_STATE.tab4OnlineMonthSort.dir = colIdx === 0 ? 1 : -1;
+    }
+    renderActiveNewUiTab();
+  };
+  window.nuiSortTab4KhachKyMoi = function (colIdx) {
+    if (NUI_STATE.tab4KkmSort.k === colIdx) {
+      NUI_STATE.tab4KkmSort.dir = -NUI_STATE.tab4KkmSort.dir;
+    } else {
+      NUI_STATE.tab4KkmSort.k = colIdx;
+      NUI_STATE.tab4KkmSort.dir = -1;
+    }
+    renderActiveNewUiTab();
+  };
+  window.nuiExportTab4KhachKyMoiCsv = function (part) {
+    const raw = part === 'inactive' ? NUI_GS_STATE.khachKyMoiInactiveRaw : NUI_GS_STATE.khachKyMoiCareRaw;
+    if (!Array.isArray(raw) || !raw.length) return;
+    const csv = '\ufeff' + raw.map(r => (r || []).map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = part === 'inactive' ? 'ty_le_inactive_2026.csv' : 'ty_le_cham_khach_new.csv';
+    a.click();
+  };
+
+  function getActiveRateKpiTargets() {
+    const def = (typeof ACTIVE_RATE_KPI !== 'undefined') ? ACTIVE_RATE_KPI : { retail: 67.8, fnb: 75.3, booking: 66.0 };
+    const q4 = NUI_GS_STATE.kpiQ4Raw;
+    if (Array.isArray(q4)) {
+      const kpiRow = q4.find(r => String(r[0] || '').trim().toLowerCase() === 'kpi');
+      if (kpiRow) {
+        const p = typeof parseActiveRateVal === 'function' ? parseActiveRateVal : parseVnPct;
+        const r = p(kpiRow[1]);
+        const f = p(kpiRow[2]);
+        const b = p(kpiRow[3]);
+        return {
+          retail: r != null ? r : def.retail,
+          fnb: f != null ? f : def.fnb,
+          booking: b != null ? b : def.booking
+        };
+      }
+    }
+    return def;
+  }
+
+  function renderActiveAchieveChip(val, target) {
+    if (val == null || target == null || target <= 0) return '<span style="color:var(--nui-mut)">–</span>';
+    const pct = (val / target) * 100;
+    const cls = pct >= 100 ? 'ok' : (pct >= 98 ? 'info' : (pct >= 90 ? 'warn' : 'bad'));
+    return `<span class="nui-chip ${cls}">${pct.toFixed(2)}%</span>`;
+  }
+
+  function buildTab4ActiveBlock() {
+    const parsed = NUI_GS_STATE.activeRateRaw && typeof normalizeActiveRateData === 'function'
+      ? normalizeActiveRateData(NUI_GS_STATE.activeRateRaw) : null;
+    if (!parsed) return loadingCard('Đang tải Active Rate từ sheet "Active"…');
+
+    const kpis = getActiveRateKpiTargets();
+    const lat = parsed.latestMonth || {};
+    const sortCfg = NUI_STATE.tab4ActiveSort || { k: 'mNum', dir: 1 };
+    const sortArrow = k => (sortCfg.k === k ? (sortCfg.dir === 1 ? ' ▲' : ' ▼') : ' ⇅');
+    const getSortVal = (m, k) => {
+      if (k === 'mNum') return m.mNum;
+      if (k === 'retail') return m.retail;
+      if (k === 'fnb') return m.fnb;
+      if (k === 'booking') return m.booking;
+      return m.mNum;
+    };
+    const sortedMonths = [...parsed.months].sort((a, b) => {
+      const va = getSortVal(a, sortCfg.k);
+      const vb = getSortVal(b, sortCfg.k);
+      if (va == null && vb == null) return a.mNum - b.mNum;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (va === vb) return a.mNum - b.mNum;
+      return sortCfg.dir * (va - vb);
+    });
+
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🔵 Active Rate Năm 2026 (Retail · F&amp;B · Booking)</h3>
+            <div class="nui-card-sub">Nguồn: Sheet <b>Active</b> (Google Service Account)</div>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="exportActiveRateCsv()">⬇ Xuất CSV</button>
+        </div>
+        <div class="nui-kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(230px, 1fr));margin-bottom:14px">
+          ${kpiCard(`🛒 Retail (${esc(lat.cleanLabel || '')})`, lat.retail != null ? lat.retail.toFixed(2) + '%' : '–', `KPI: <b>${kpis.retail.toFixed(1)}%</b> · % Đạt KPI: ${renderActiveAchieveChip(lat.retail, kpis.retail)}`, '#38bdf8')}
+          ${kpiCard(`🍔 F&amp;B (${esc(lat.cleanLabel || '')})`, lat.fnb != null ? lat.fnb.toFixed(2) + '%' : '–', `KPI: <b>${kpis.fnb.toFixed(1)}%</b> · % Đạt KPI: ${renderActiveAchieveChip(lat.fnb, kpis.fnb)}`, '#f59e0b')}
+          ${kpiCard(`🏨 Booking (${esc(lat.cleanLabel || '')})`, lat.booking != null ? lat.booking.toFixed(2) + '%' : '–', `KPI: <b>${kpis.booking.toFixed(1)}%</b> · % Đạt KPI: ${renderActiveAchieveChip(lat.booking, kpis.booking)}`, '#10b981')}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th style="cursor:pointer" onclick="nuiSortTab4Active('mNum')">STT${sortArrow('mNum')}</th>
+                  <th class="l" style="cursor:pointer" onclick="nuiSortTab4Active('mNum')">Tháng${sortArrow('mNum')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab4Active('retail')">Retail${sortArrow('retail')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab4Active('fnb')">F&amp;B${sortArrow('fnb')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab4Active('booking')">Booking${sortArrow('booking')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${sortedMonths.map((m, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  <td class="l" style="font-weight:700">${esc(m.cleanLabel)}</td>
+                  <td style="text-align:center">${renderActiveRateCell(m.retail, m.diffRetail, m.isBase)}</td>
+                  <td style="text-align:center">${renderActiveRateCell(m.fnb, m.diffFnb, m.isBase)}</td>
+                  <td style="text-align:center">${renderActiveRateCell(m.booking, m.diffBooking, m.isBase)}</td>
+                </tr>`).join('')}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td style="text-align:center">★</td>
+                  <td class="l">TRUNG BÌNH CẢ NĂM</td>
+                  <td style="text-align:center;color:#38bdf8">${parsed.statsRetail.avg.toFixed(2)}%</td>
+                  <td style="text-align:center;color:#f59e0b">${parsed.statsFnb.avg.toFixed(2)}%</td>
+                  <td style="text-align:center;color:#10b981">${parsed.statsBooking.avg.toFixed(2)}%</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <div class="nui-card" style="background:var(--nui-surface-2)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">📈 Xu hướng Active Rate 2026</h4>
+                <div class="nui-card-sub">Đường nét đứt là mốc KPI từng ngành (bấm legend để bật/tắt từng ngành)</div>
+              </div>
+            </div>
+            <div class="nui-chart-wrap" style="height:320px"><canvas id="nuiChartActiveRate"></canvas></div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function drawTab4ActiveChart() {
+    const parsed = NUI_GS_STATE.activeRateRaw && typeof normalizeActiveRateData === 'function'
+      ? normalizeActiveRateData(NUI_GS_STATE.activeRateRaw) : null;
+    if (!parsed) return;
+    const validMonths = parsed.months.filter(m => m.retail != null || m.fnb != null || m.booking != null);
+    if (!validMonths.length) return;
+    const kpis = getActiveRateKpiTargets();
+    makeNuiChart('nuiChartActiveRate', {
+      type: 'line',
+      data: {
+        labels: validMonths.map(m => m.cleanLabel),
+        datasets: [
+          { label: 'F&B', data: validMonths.map(m => m.fnb), borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.12)', tension: 0.3 },
+          { label: `KPI F&B (${kpis.fnb.toFixed(1)}%)`, data: validMonths.map(() => kpis.fnb), borderColor: '#f59e0b', borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, fill: false },
+          { label: 'Retail', data: validMonths.map(m => m.retail), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,0.12)', tension: 0.3 },
+          { label: `KPI Retail (${kpis.retail.toFixed(1)}%)`, data: validMonths.map(() => kpis.retail), borderColor: '#38bdf8', borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, fill: false },
+          { label: 'Booking', data: validMonths.map(m => m.booking), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)', tension: 0.3 },
+          { label: `KPI Booking (${kpis.booking.toFixed(1)}%)`, data: validMonths.map(() => kpis.booking), borderColor: '#10b981', borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, fill: false }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: { right: 98 } },
+        plugins: { legend: { position: 'bottom' } }
+      }
+    });
+  }
+
+  function buildTab4KhachKyMoiBlock() {
+    const careRaw = NUI_GS_STATE.khachKyMoiCareRaw;
+    const inactRaw = NUI_GS_STATE.khachKyMoiInactiveRaw;
+    if (!careRaw && !inactRaw) {
+      return loadingCard('Đang tải dữ liệu sheet "Khách ký mới" qua Google Service Account…');
+    }
+
+    // 1. Tỷ lệ chăm khách New
+    let careHtml = '';
+    const careTitle = String(careRaw?.[0]?.[0] || '').trim() || 'Tỷ lệ chăm khách New';
+    const careParsed = (careRaw && typeof normalizeCareRateData === 'function')
+      ? normalizeCareRateData(careRaw)
+      : null;
+
+    if (careParsed && Array.isArray(careParsed.items)) {
+      const tot = careParsed.totalRow;
+      const totInact = tot && tot.inactive != null ? tot.inactive.toFixed(2) + '%' : '–';
+      const totScCham = tot && tot.scCham != null ? tot.scCham.toFixed(2) + '%' : '–';
+      const rowsHtml = careParsed.items.map((it, i) => `
+        <tr>
+          <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+          <td class="l" style="font-weight:700">${esc(it.name)}</td>
+          <td style="text-align:center;font-weight:700">${n0(it.kyMoi)}</td>
+          <td style="text-align:center;color:var(--nui-mut)">${it.share.toFixed(1)}%</td>
+          <td style="text-align:center;font-weight:700;color:var(--nui-bad)">${it.inactive != null ? it.inactive.toFixed(2) + '%' : '–'}</td>
+          <td style="text-align:center;font-weight:700;color:var(--nui-ok)">${it.scCham != null ? it.scCham.toFixed(2) + '%' : '–'}</td>
+          <td style="text-align:center;font-weight:700">${it.soLuong != null ? n0(it.soLuong) : '–'}</td>
+        </tr>
+      `).join('');
+
+      careHtml = `
+        <div class="nui-card">
+          <div class="nui-card-head">
+            <div>
+              <h3 class="nui-card-title">🆕 ${esc(careTitle)}</h3>
+              <div class="nui-card-sub">Nguồn: Sheet <b>Khách ký mới!A1:E6</b> (${esc(careParsed.month || '')})</div>
+            </div>
+            <button type="button" class="nui-btn-sm" onclick="nuiExportTab4KhachKyMoiCsv('care')">⬇ Xuất CSV</button>
+          </div>
+          <div class="nui-kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));margin-bottom:14px">
+            ${kpiCard('🆕 Tổng Ký Mới', n0(careParsed.totKyMoi), esc(careParsed.month || ''), '#38bdf8')}
+            ${kpiCard('📉 % Inactive Chung', totInact, 'Tỷ lệ khách mới chưa hoạt động', '#f43f5e')}
+            ${kpiCard('📞 % SC Chăm', totScCham, 'Tỷ lệ SC đã tiếp cận chăm sóc', '#10b981')}
+            ${kpiCard('✅ Số Lượng SC Chăm', n0(careParsed.totSoLuong), 'Tổng khách đã chăm', '#f59e0b')}
+          </div>
+          <div class="nui-table-wrap nui-table-full">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="l">Ngành Hàng</th>
+                  <th>Ký Mới</th>
+                  <th>Tỷ Trọng</th>
+                  <th>% Inactive</th>
+                  <th>% SC Chăm</th>
+                  <th>Số Lượng Chăm</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+              <tfoot>
+                <tr>
+                  <td style="text-align:center">∑</td>
+                  <td class="l">TỔNG CỘNG</td>
+                  <td style="text-align:center">${n0(careParsed.totKyMoi)}</td>
+                  <td style="text-align:center">100.0%</td>
+                  <td style="text-align:center;color:var(--nui-bad)">${totInact}</td>
+                  <td style="text-align:center;color:var(--nui-ok)">${totScCham}</td>
+                  <td style="text-align:center">${n0(careParsed.totSoLuong)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // 2. Tỷ lệ Inactive theo tháng năm 2026
+    let inactHtml = '';
+    if (Array.isArray(inactRaw) && inactRaw.length >= 2) {
+      const rawHdr = inactRaw[0] || [];
+      const colCount = Math.max(rawHdr.length, ...inactRaw.slice(1).map(r => (r || []).length));
+      const headers = Array.from({ length: colCount }, (_, idx) => {
+        const h = String(rawHdr[idx] || '').trim();
+        if (h) return h;
+        return idx === 7 ? 'SL sccs onboarding' : `Cột ${idx + 1}`;
+      });
+
+      const bodyItems = [];
+      const totalItems = [];
+      for (let r = 1; r < inactRaw.length; r++) {
+        const row = inactRaw[r] || [];
+        const first = String(row[0] || '').trim();
+        if (!first) continue;
+        if (/^(total|tổng)/i.test(first)) totalItems.push({ row, origIdx: r });
+        else bodyItems.push({ row, origIdx: r });
+      }
+
+      const sortCfg = NUI_STATE.tab4KkmSort || { k: 0, dir: -1 };
+      const sortArrow = idx => (sortCfg.k === idx ? (sortCfg.dir === 1 ? ' ▲' : ' ▼') : ' ⇅');
+      const getSortVal = (row, colIdx) => {
+        const s = String(row[colIdx] || '').trim();
+        if (!s || /^x+$/i.test(s) || s === '-' || s === '–') return null;
+        if (colIdx === 0) {
+          const ym = s.match(/(\d{4})[-/](\d{1,2})/);
+          if (ym) return parseInt(ym[1], 10) * 100 + parseInt(ym[2], 10);
+          return s.toLowerCase();
+        }
+        return /\d/.test(s) ? parseVnNumber(s) : s.toLowerCase();
+      };
+
+      bodyItems.sort((a, b) => {
+        const va = getSortVal(a.row, sortCfg.k);
+        const vb = getSortVal(b.row, sortCfg.k);
+        if (va == null && vb == null) return a.origIdx - b.origIdx;
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        if (typeof va === 'number' && typeof vb === 'number') {
+          if (va === vb) return a.origIdx - b.origIdx;
+          return sortCfg.dir * (va - vb);
+        }
+        const cmp = String(va).localeCompare(String(vb), 'vi');
+        return cmp === 0 ? (a.origIdx - b.origIdx) : sortCfg.dir * cmp;
+      });
+
+      const formatCell = (val, c) => {
+        const s = String(val ?? '').trim();
+        if (!s) return '<span style="color:var(--nui-mut)">–</span>';
+        if (/^x+$/i.test(s)) return `<span style="color:var(--nui-mut)">${esc(s)}</span>`;
+        if (c === 3) return `<span style="color:var(--nui-bad);font-weight:700">${esc(s)}</span>`;
+        if (c === 5 || c === 6) return `<span style="color:var(--nui-ok);font-weight:700">${esc(s)}</span>`;
+        return esc(s);
+      };
+
+      const rowsHtml = bodyItems.map(({ row }, i) => `
+        <tr>
+          <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+          ${headers.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="${c === 0 ? 'font-weight:700' : 'text-align:center'}">${formatCell(row[c], c)}</td>`).join('')}
+        </tr>
+      `).join('');
+
+      const footHtml = totalItems.length ? `
+        <tfoot>
+          ${totalItems.map(({ row }) => `
+            <tr>
+              <td style="text-align:center">∑</td>
+              ${headers.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="text-align:${c === 0 ? 'left' : 'center'}">${formatCell(row[c], c)}</td>`).join('')}
+            </tr>
+          `).join('')}
+        </tfoot>
+      ` : '';
+
+      const inactTitle = NUI_GS_STATE.khachKyMoiInactiveTitle || 'TỶ LỆ INACTIVE THEO THÁNG NĂM 2026';
+      inactHtml = `
+        <div class="nui-card">
+          <div class="nui-card-head">
+            <div>
+              <h3 class="nui-card-title">📉 ${esc(inactTitle)}</h3>
+              <div class="nui-card-sub">Nguồn: Sheet <b>Khách ký mới</b> (Google Service Account · Bấm tiêu đề cột để sắp xếp)</div>
+            </div>
+            <button type="button" class="nui-btn-sm" onclick="nuiExportTab4KhachKyMoiCsv('inactive')">⬇ Xuất CSV</button>
+          </div>
+          <div class="nui-card" style="background:var(--nui-surface-2);margin-bottom:14px">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">📊 Xu hướng % Inactive &amp; % SC Chăm Theo Tháng (2026)</h4>
+                <div class="nui-card-sub">Theo approval_month từ sheet Khách ký mới</div>
+              </div>
+            </div>
+            <div class="nui-chart-wrap" style="height:290px"><canvas id="nuiChartKhachKyMoiInactive"></canvas></div>
+          </div>
+          <div class="nui-table-wrap nui-table-full">
+            <table class="nui-table nui-table-fit">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  ${headers.map((h, i) => `<th class="${i === 0 ? 'l' : ''}" style="cursor:pointer" onclick="nuiSortTab4KhachKyMoi(${i})">${esc(h)}${sortArrow(i)}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+              ${footHtml}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    return `<div style="display:flex;flex-direction:column;gap:14px">${careHtml}${inactHtml}</div>`;
+  }
+
+  function drawTab4KhachKyMoiChart() {
+    const inactRaw = NUI_GS_STATE.khachKyMoiInactiveRaw;
+    if (!Array.isArray(inactRaw) || inactRaw.length < 2) return;
+    const points = [];
+    for (let r = 1; r < inactRaw.length; r++) {
+      const row = inactRaw[r] || [];
+      const ym = String(row[0] || '').trim();
+      if (!ym || /^(total|tổng)/i.test(ym)) continue;
+      const pctInact = parseVnPct(row[3]);
+      const pctSc = parseVnPct(row[5]);
+      const pctOnb = parseVnPct(row[6]);
+      if (pctInact == null && pctSc == null) continue;
+      const mMatch = ym.match(/(\d{4})[-/](\d{1,2})/);
+      const sortKey = mMatch ? parseInt(mMatch[1], 10) * 100 + parseInt(mMatch[2], 10) : r;
+      const label = mMatch ? `T${parseInt(mMatch[2], 10)}/${mMatch[1]}` : ym;
+      points.push({ sortKey, label, pctInact, pctSc, pctOnb });
+    }
+    points.sort((a, b) => a.sortKey - b.sortKey);
+    if (!points.length) return;
+
+    makeNuiChart('nuiChartKhachKyMoiInactive', {
+      type: 'line',
+      data: {
+        labels: points.map(p => p.label),
+        datasets: [
+          { label: '% Inactive', data: points.map(p => p.pctInact != null ? +p.pctInact.toFixed(2) : null), borderColor: '#f43f5e', backgroundColor: 'rgba(244,63,94,0.14)', fill: true, tension: 0.3 },
+          { label: '% SC Chăm (% sccs)', data: points.map(p => p.pctSc != null ? +p.pctSc.toFixed(2) : null), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)', tension: 0.3 },
+          { label: '% SCCS Onboarding', data: points.map(p => p.pctOnb != null ? +p.pctOnb.toFixed(2) : null), borderColor: '#38bdf8', borderDash: [5, 4], tension: 0.3 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'bottom' } },
+        scales: { y: { beginAtZero: true } }
+      }
+    });
+  }
+
+  window.nuiSetTab4MucTieuMonth = function (m) {
+    NUI_STATE.tab4MucTieuMonth = parseInt(m, 10) || 0;
+    renderActiveNewUiTab();
+  };
+
+  window.nuiExportTab4MucTieuCsv = function () {
+    const blocks = NUI_MUCTIEU_STATE.blocks || [];
+    const availMonths = [...new Set(blocks.map(b => b.monthNum))].sort((a, b) => b - a);
+    const activeMonth = (NUI_STATE.tab4MucTieuMonth && availMonths.includes(NUI_STATE.tab4MucTieuMonth))
+      ? NUI_STATE.tab4MucTieuMonth : (availMonths[0] || 0);
+    const offB = blocks.find(b => b.channel === 'offline' && b.monthNum === activeMonth);
+    const onB = blocks.find(b => b.channel === 'online' && b.monthNum === activeMonth);
+    const lines = [];
+    [offB, onB].forEach(b => {
+      if (!b) return;
+      lines.push([b.title]);
+      if (b.headers) lines.push(b.headers);
+      b.rows.forEach(r => lines.push(r));
+      lines.push([]);
+    });
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `muc_tieu_online_offline_thang_${activeMonth || 'all'}.csv`;
+    a.click();
+  };
+
+  function buildTab4MucTieuBlock() {
+    const blocks = NUI_MUCTIEU_STATE.blocks || [];
+    const availMonths = [...new Set(blocks.map(b => b.monthNum))].sort((a, b) => b - a);
+    const activeMonth = (NUI_STATE.tab4MucTieuMonth && availMonths.includes(NUI_STATE.tab4MucTieuMonth))
+      ? NUI_STATE.tab4MucTieuMonth : (availMonths[0] || 0);
+
+    const offBlock = blocks.find(b => b.channel === 'offline' && b.monthNum === activeMonth) || null;
+    const onBlock = blocks.find(b => b.channel === 'online' && b.monthNum === activeMonth) || null;
+
+    const parseNum = v => {
+      const s = String(v || '').replace(/,/g, '').trim();
+      const n = parseFloat(s);
+      return isNaN(n) ? null : n;
+    };
+    const fmtNumCell = v => {
+      const n = parseNum(v);
+      return n == null ? esc(v || '–') : n0(n);
+    };
+    const renderPctCell = (v, isMain = false) => {
+      const raw = String(v || '').trim();
+      if (!raw || raw.toUpperCase().includes('#DIV/0')) return '<span style="color:var(--nui-mut)">–</span>';
+      const num = parseFloat(raw.replace(/%/g, '').replace(/,/g, ''));
+      if (isNaN(num)) return esc(raw);
+      if (isMain) {
+        const cls = num >= 100 ? 'ok' : (num >= 80 ? 'info' : (num >= 50 ? 'warn' : 'bad'));
+        return `<span class="nui-chip ${cls}">${num.toFixed(2)}%</span>`;
+      }
+      const color = num >= 100 ? 'var(--nui-ok)' : (num >= 80 ? 'var(--nui-accent)' : (num === 0 ? 'var(--nui-mut)' : 'var(--nui-tx)'));
+      return `<span style="color:${color};font-weight:${num >= 100 ? '700' : '500'}">${num.toFixed(2)}%</span>`;
+    };
+
+    const renderMucTieuTable = (blk, icon, accentCls) => {
+      if (!blk) return '';
+      const hdrs = blk.headers || ['Hạng mục', 'Mục tiêu tháng', 'Thực đạt', '% đạt'];
+      return `
+        <div class="nui-channel-block ${accentCls}">
+          <div class="nui-channel-header">
+            <h3 class="nui-channel-title"><span>${icon} ${esc(blk.title)}</span><span class="nui-pill-tag ${accentCls}">${blk.rows.length} hạng mục</span></h3>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="l">${esc(hdrs[0] || 'Hạng mục')}</th>
+                  <th>${esc(hdrs[1] || 'Mục tiêu tháng')}</th>
+                  <th>${esc(hdrs[2] || 'Thực đạt')}</th>
+                  <th>${esc(hdrs[3] || '% đạt')}</th>
+                  ${hdrs.slice(4).map(h => `<th>${esc(h)}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody>
+                ${blk.rows.map((r, idx) => {
+                  const name = String(r[0] || '').trim();
+                  const isHighlight = /số kh có impact$|tổng addon|tv addon/i.test(name);
+                  return `<tr style="${isHighlight ? 'background:rgba(56,189,248,0.06);font-weight:700' : ''}">
+                    <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                    <td class="l" style="font-weight:${isHighlight ? '800' : '600'}">${esc(name)}</td>
+                    <td style="text-align:center;font-weight:700">${fmtNumCell(r[1])}</td>
+                    <td style="text-align:center;font-weight:800;color:var(--nui-tx-strong)">${fmtNumCell(r[2])}</td>
+                    <td style="text-align:center">${renderPctCell(r[3], true)}</td>
+                    ${hdrs.slice(4).map((_, wIdx) => `<td style="text-align:center">${renderPctCell(r[4 + wIdx], false)}</td>`).join('')}
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
+    const findRow = (blk, needle) => blk ? blk.rows.find(r => String(r[0] || '').toLowerCase().includes(needle)) : null;
+    const offImp = findRow(offBlock, 'số kh có impact') && offBlock.rows.find(r => /^số kh có impact$/i.test(String(r[0] || '').trim()));
+    const offAddon = findRow(offBlock, 'tv addon');
+    const onImp = onBlock ? onBlock.rows.find(r => /^số kh có impact$/i.test(String(r[0] || '').trim())) : null;
+    const onAddon = findRow(onBlock, 'tổng addon');
+
+    let monthHtml = '';
+    if (!blocks.length) {
+      monthHtml = NUI_MUCTIEU_STATE.loading || !NUI_MUCTIEU_STATE.loaded
+        ? loadingCard('Đang tải Mục tiêu Online & Offline từ Google Sheets…')
+        : missingDataCard('Bảng Mục tiêu tháng (Online & Offline)', NUI_MUCTIEU_STATE.error || 'Chưa có dữ liệu trong Sheet46.', 'Kiểm tra quyền đọc file 1zC0o3GCFMrzqBR4nhlZeOxIRGlNxr2RrAKNPZY3w7Ms.');
+    } else {
+      const monthPills = availMonths.map(m =>
+        `<button type="button" class="pill${m === activeMonth ? ' on' : ''}" onclick="nuiSetTab4MucTieuMonth(${m})">Tháng ${m}</button>`
+      ).join('');
+      const kpiSub = r => r ? `Mục tiêu: <b>${fmtNumCell(r[1])}</b> · Đạt: ${renderPctCell(r[3], true)}` : '–';
+      monthHtml = `
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="nui-subbar">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span style="font-size:12px;color:var(--nui-mut);font-weight:700">Chọn tháng mục tiêu:</span>
+              ${monthPills}
+            </div>
+            <button type="button" class="nui-btn-sm" onclick="nuiExportTab4MucTieuCsv()">⬇ Xuất CSV Tháng ${activeMonth}</button>
+          </div>
+          <div class="nui-kpi-grid">
+            ${kpiCard(`🏢 Offline: KH có Impact (T${activeMonth})`, offImp ? fmtNumCell(offImp[2]) : '–', kpiSub(offImp), '#f59e0b', 'color:var(--nui-offline)')}
+            ${kpiCard(`🏢 Offline: TV Addon (T${activeMonth})`, offAddon ? fmtNumCell(offAddon[2]) : '–', kpiSub(offAddon), '#fb923c')}
+            ${kpiCard(`🌐 Online: KH có Impact (T${activeMonth})`, onImp ? fmtNumCell(onImp[2]) : '–', kpiSub(onImp), '#0ea5e9', 'color:var(--nui-online)')}
+            ${kpiCard(`🌐 Online: Tổng Addon/GTGT (T${activeMonth})`, onAddon ? fmtNumCell(onAddon[2]) : '–', kpiSub(onAddon), '#10b981')}
+          </div>
+          ${renderMucTieuTable(offBlock, '🏢', 'offline')}
+          ${renderMucTieuTable(onBlock, '🌐', 'online')}
+        </div>
+      `;
+    }
+
+    const q4 = NUI_GS_STATE.kpiQ4Raw;
+    let q4Html = '';
+    if (Array.isArray(q4) && q4.length >= 4) {
+      const headers = q4[1] || ['', 'Retail', 'FNB', 'Booking'];
+      q4Html = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">🎯 Mục tiêu Active Rate KPI Quý 4</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>Active!F1:I5</b> (Google Service Account)</div>
+            </div>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th class="l">Chỉ tiêu</th><th>${esc(headers[1] || 'Retail')}</th><th>${esc(headers[2] || 'FNB')}</th><th>${esc(headers[3] || 'Booking')}</th></tr></thead>
+              <tbody>
+                ${q4.slice(2).map(r => `<tr>
+                  <td class="l" style="font-weight:700">${esc(r[0])}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[1] || '–')}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[2] || '–')}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[3] || '–')}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🎯 Mục tiêu Online &amp; Offline</h3>
+            <div class="nui-card-sub">Nguồn: Google Sheet <b>MỤC TIÊU SC · Sheet46</b> (Google Service Account)</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px">
+          ${monthHtml}
+          ${q4Html || loadingCard('Đang tải Mục tiêu KPI Quý 4…')}
+        </div>
+      </div>
+    `;
+  }
+
+  function buildTab4OfflineImpactBlock() {
+    const rawProv = NUI_GS_STATE.provinceImpactRaw;
+    let provHtml = '';
+    if (!Array.isArray(rawProv) || rawProv.length < 2) {
+      provHtml = loadingCard('Đang tải Impact theo khu vực…');
+    } else {
+      const hdr = rawProv[0] || [];
+      const colName = Math.max(0, hdr.findIndex(h => String(h || '').toLowerCase().includes('tỉnh')));
+      // Đọc động tất cả cột tháng (T1..T12 hoặc Tháng 1..Tháng 12) + cột Tăng/giảm nếu có
+      const monthCols = [];
+      let colDiff = -1;
+      hdr.forEach((h, idx) => {
+        if (idx === colName) return;
+        const s = String(h || '').trim();
+        const low = s.toLowerCase();
+        if (!s) return;
+        if (low.includes('tăng') || low.includes('giảm') || low.includes('chênh')) colDiff = idx;
+        else monthCols.push({ idx, label: s });
+      });
+
+      const q = (NUI_STATE.tab4ProvinceSearch || '').trim().toLowerCase();
+      const bodyRows = [];
+      let totalRow = null;
+      for (let r = 1; r < rawProv.length; r++) {
+        const row = rawProv[r] || [];
+        const name = String(row[colName] || '').trim();
+        if (!name) continue;
+        const isTot = name.toLowerCase() === 'total' || name.toLowerCase().includes('tổng');
+        if (isTot) totalRow = { name: 'TỔNG / TB', row };
+        else if (!q || name.toLowerCase().includes(q)) bodyRows.push({ name, row });
+      }
+
+      const renderCell = (row, mcIdx, prevMcIdx) => {
+        const val = parseVnPct(row[mcIdx]);
+        if (val == null) return '<span style="color:var(--nui-mut)">–</span>';
+        const prev = prevMcIdx >= 0 ? parseVnPct(row[prevMcIdx]) : null;
+        let diffHtml = '';
+        if (prev != null) {
+          const d = val - prev;
+          const cls = d > 0.005 ? 'ar-up' : (d < -0.005 ? 'ar-down' : 'ar-flat');
+          const arrow = d > 0.005 ? '▲' : (d < -0.005 ? '▼' : '—');
+          diffHtml = `<span class="ar-diff ${cls}">${arrow} ${d > 0 ? '+' : ''}${d.toFixed(2)}%</span>`;
+        }
+        return `<span class="ar-val">${val.toFixed(2)}%</span>${diffHtml}`;
+      };
+
+      const rowsHtml = bodyRows.map((it, i) => `
+        <tr>
+          <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+          <td class="l" style="font-weight:700">${esc(it.name)}</td>
+          ${monthCols.map((mc, mi) => `<td style="text-align:center">${renderCell(it.row, mc.idx, mi > 0 ? monthCols[mi - 1].idx : -1)}</td>`).join('')}
+          ${colDiff >= 0 ? `<td style="text-align:center;font-weight:700">${esc(it.row[colDiff] || '–')}</td>` : ''}
+        </tr>
+      `).join('');
+
+      const footHtml = totalRow ? `
+        <tfoot><tr>
+          <td style="text-align:center">∑</td><td class="l">${totalRow.name}</td>
+          ${monthCols.map((mc, mi) => `<td style="text-align:center">${renderCell(totalRow.row, mc.idx, mi > 0 ? monthCols[mi - 1].idx : -1)}</td>`).join('')}
+          ${colDiff >= 0 ? `<td style="text-align:center">${esc(totalRow.row[colDiff] || '–')}</td>` : ''}
+        </tr></tfoot>
+      ` : '';
+
+      provHtml = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📍 1. Impact theo khu vực (${monthCols.map(m => esc(m.label)).join(' · ')})</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>impact theo tỉnh/tp</b> (Tự động nhận diện cột tháng)</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="nuiInp_tab4Prov" type="text" placeholder="🔍 Tìm tỉnh thành..." value="${esc(NUI_STATE.tab4ProvinceSearch)}" oninput="nuiSetTab4ProvinceSearch(this.value)" style="width:165px;font-size:12px;padding:5px 9px">
+              <button type="button" class="nui-btn-sm" onclick="exportProvinceImpactCsv()">⬇ Xuất CSV</button>
+            </div>
+          </div>
+          <div class="nui-table-wrap nui-table-full">
+            <table class="nui-table nui-table-fit">
+              <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th>${monthCols.map(m => `<th>${esc(m.label)}</th>`).join('')}${colDiff >= 0 ? `<th>${esc(hdr[colDiff])}</th>` : ''}</tr></thead>
+              <tbody>${rowsHtml}</tbody>${footHtml}
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    let teamDetHtml = '';
+    const td = NUI_GS_STATE.provinceTeamDetailRaw;
+    if (Array.isArray(td) && td.length >= 2) {
+      const hdr = td[0];
+      const dataRows = td.slice(1).filter(r => String(r[0] || '').trim());
+      teamDetHtml = `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">🏙️ Chi tiết Kết nối &amp; Impact theo Team / Khu vực</h4>
+              <div class="nui-card-sub">Nguồn: Sheet <b>impact theo tỉnh/tp!J:R</b> (completed · % kết nối · % trao đổi · impact · AR_before · AR_checkin)</div>
+            </div>
+          </div>
+          <div class="nui-table-wrap nui-table-full">
+            <table class="nui-table nui-table-fit">
+              <thead><tr><th>STT</th>${hdr.map((h, i) => `<th class="${i === 0 ? 'l' : ''}">${esc(h || (i === 0 ? 'Khu vực' : ''))}</th>`).join('')}</tr></thead>
+              <tbody>
+                ${dataRows.map((r, i) => {
+                  const isTot = /total|tổng/i.test(String(r[0] || ''));
+                  return `<tr style="${isTot ? 'background:rgba(245,158,11,0.12);font-weight:800' : ''}">
+                    <td style="text-align:center;color:var(--nui-mut)">${isTot ? '∑' : i + 1}</td>
+                    ${hdr.map((_, c) => `<td class="${c === 0 ? 'l' : ''}" style="${c === 0 ? 'font-weight:700' : 'text-align:center'}">${esc(r[c] || '–')}</td>`).join('')}
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    const impMonths = NUI_GS_STATE.impactMonths;
+    let monthBar = '';
+    let parsedSource = null;
+    let parsedIndustry = null;
+    if (impMonths && Array.isArray(impMonths.months) && impMonths.months.length) {
+      if (!NUI_STATE.tab4ImpactMonth || !impMonths.byKey[NUI_STATE.tab4ImpactMonth]) {
+        NUI_STATE.tab4ImpactMonth = impMonths.latestKey || impMonths.months[impMonths.months.length - 1].key;
+      }
+      const entry = impMonths.byKey[NUI_STATE.tab4ImpactMonth];
+      if (entry) {
+        parsedSource = typeof normalizeImpactTableData === 'function' ? normalizeImpactTableData(entry.sourceRows) : null;
+        parsedIndustry = typeof normalizeImpactTableData === 'function' ? normalizeImpactTableData(entry.industryRows) : null;
+        if (typeof BAOCAOSC_STATE !== 'undefined') {
+          BAOCAOSC_STATE.impactDataSource = entry.sourceRows;
+          BAOCAOSC_STATE.impactIndustry = entry.industryRows;
+        }
+      }
+      monthBar = `
+        <div class="nui-filter-row">
+          <span style="font-size:12.5px;font-weight:700;color:var(--nui-tx-strong)">📅 Chọn tháng (Nguồn &amp; Sản phẩm):</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${impMonths.months.map(m => `<button type="button" class="pill${m.key === NUI_STATE.tab4ImpactMonth ? ' on' : ''}" onclick="nuiSelectImpactMonth('${esc(m.key)}')">${esc(m.label)}</button>`).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    const buildImpTbl = (parsed, title, exportFn) => {
+      if (!parsed) return loadingCard(`Đang tải ${title}…`);
+      const rows = (parsed.items || []).map((it, i) => `
+        <tr>
+          <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+          <td class="l" style="font-weight:700">${esc(it.name)}</td>
+          <td style="text-align:center">${n0(it.act)}</td>
+          <td style="text-align:center;font-weight:700;color:var(--nui-ok)">${n0(it.impact)}</td>
+          <td style="text-align:center;font-weight:800;color:${getImpactRateColor(it.rate)}">${it.rate.toFixed(2)}%</td>
+        </tr>
+      `).join('');
+      return `
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <h4 class="nui-card-title">${title}</h4>
+            <button type="button" class="nui-btn-sm" onclick="${exportFn}()">⬇ Xuất CSV</button>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">Phân loại</th><th>Số lượng ACT</th><th>Có Impact</th><th>Tỷ lệ Impact</th></tr></thead>
+              <tbody>${rows}</tbody>
+              <tfoot><tr>
+                <td style="text-align:center">∑</td><td class="l">TỔNG CỘNG</td>
+                <td style="text-align:center">${n0(parsed.totAct)}</td>
+                <td style="text-align:center;color:var(--nui-ok)">${n0(parsed.totImpact)}</td>
+                <td style="text-align:center;color:${getImpactRateColor(parsed.avgRate)}">${parsed.avgRate.toFixed(2)}%</td>
+              </tr></tfoot>
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
+    return `
+      <div class="nui-channel-block offline">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🏢 OFFLINE IMPACT</span><span class="nui-pill-tag offline">Khu vực · Nguồn · Sản phẩm</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: <b>impact theo tỉnh/tp</b> &amp; <b>Impact theo tệp /ngành hàng</b></span>
+        </div>
+        ${provHtml}
+        ${monthBar}
+        <div class="nui-grid-2">
+          ${buildImpTbl(parsedSource, '📁 2. Impact theo nguồn', 'exportImpactSourceCsv')}
+          ${buildImpTbl(parsedIndustry, '🏷️ 3. Impact theo sản phẩm (FNB · Booking · Retail)', 'exportImpactIndustryCsv')}
+        </div>
+        ${teamDetHtml}
+      </div>
+    `;
+  }
+
+  function buildTab4OnlineImpactBlock() {
+    const d1 = NUI_GS_STATE.impactOnlineMuc1;
+    const d2 = NUI_GS_STATE.impactOnlineMuc2;
+    if (!d1 && !d2) {
+      return `
+        <div class="nui-channel-block online">
+          <div class="nui-channel-header"><h3 class="nui-channel-title"><span>🌐 ONLINE IMPACT</span></h3></div>
+          ${loadingCard('Đang tải dữ liệu từ sheet "impact online"…')}
+        </div>
+      `;
+    }
+
+    const getOnlineSortVal = (row, colIdx) => {
+      const raw = row[colIdx];
+      if (raw == null) return null;
+      const s = String(raw).trim();
+      if (!s || s === '-' || s === '–' || s.toUpperCase().includes('#DIV/0')) return null;
+      if (colIdx === 0) {
+        const m = s.match(/(\d+(?:\.\d+)?)/);
+        return m ? parseFloat(m[1]) : s.toLowerCase();
+      }
+      return /\d/.test(s) ? parseVnNumber(raw) : s.toLowerCase();
+    };
+
+    const renderArrTbl = (rawData, sortOpts = null) => {
+      if (!Array.isArray(rawData) || !rawData.length) return '<div style="padding:16px;color:var(--nui-mut)">Chưa có dữ liệu</div>';
+      const headers = rawData[0] || [];
+      const sortCfg = sortOpts?.sortCfg || null;
+      const sortArrow = colIdx => (!sortCfg ? '' : (sortCfg.k === colIdx ? (sortCfg.dir === 1 ? ' ▲' : ' ▼') : ' ⇅'));
+
+      const bodyItems = [];
+      const totalItems = [];
+      for (let r = 1; r < rawData.length; r++) {
+        const row = rawData[r];
+        if (!row || !row.length) continue;
+        const isTot = /tổng|total/i.test(String(row[0] || ''));
+        if (isTot) totalItems.push({ row, origIdx: r });
+        else bodyItems.push({ row, origIdx: r });
+      }
+
+      if (sortCfg && sortOpts?.sortFn) {
+        bodyItems.sort((a, b) => {
+          const va = getOnlineSortVal(a.row, sortCfg.k);
+          const vb = getOnlineSortVal(b.row, sortCfg.k);
+          if (va == null && vb == null) return a.origIdx - b.origIdx;
+          if (va == null) return 1;
+          if (vb == null) return -1;
+          if (typeof va === 'number' && typeof vb === 'number') {
+            if (va === vb) return a.origIdx - b.origIdx;
+            return sortCfg.dir * (va - vb);
+          }
+          const cmp = String(va).localeCompare(String(vb), 'vi');
+          return cmp === 0 ? (a.origIdx - b.origIdx) : sortCfg.dir * cmp;
+        });
+      }
+
+      const renderCells = (row, origIdx, isTot) => headers.map((_, c) => {
+        const val = row[c];
+        const formatted = typeof formatImpactVal === 'function' ? formatImpactVal(val, c, origIdx) : String(val ?? '');
+        const style = isTot ? (c === 0 ? 'font-weight:800' : 'text-align:center;font-weight:800') : (c === 0 ? 'font-weight:700' : 'text-align:center');
+        return `<td class="${c === 0 ? 'l' : ''}" style="${style}">${esc(formatted)}</td>`;
+      }).join('');
+
+      const thHtml = headers.map((h, i) => {
+        const label = esc(String(h || '').trim());
+        if (sortOpts?.sortFn) {
+          return `<th class="${i === 0 ? 'l' : ''}" style="cursor:pointer" onclick="${sortOpts.sortFn}(${i})">${label}${sortArrow(i)}</th>`;
+        }
+        return `<th class="${i === 0 ? 'l' : ''}">${label}</th>`;
+      }).join('');
+
+      const bodyHtml = bodyItems.map(({ row, origIdx }) => `<tr>${renderCells(row, origIdx, false)}</tr>`).join('');
+      const footHtml = totalItems.length
+        ? `<tfoot>${totalItems.map(({ row, origIdx }) => `<tr style="background:rgba(56,189,248,0.1);font-weight:800">${renderCells(row, origIdx, true)}</tr>`).join('')}</tfoot>`
+        : '';
+
+      return `<table class="nui-table nui-table-fit"><thead><tr>${thHtml}</tr></thead><tbody>${bodyHtml}</tbody>${footHtml}</table>`;
+    };
+
+    return `
+      <div class="nui-channel-block online">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🌐 ONLINE IMPACT</span><span class="nui-pill-tag online">Theo Tệp · Theo Tháng</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>impact online</b> (Google Service Account)</span>
+        </div>
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <h4 class="nui-card-title">📊 1. Impact theo tệp</h4>
+            <button type="button" class="nui-btn-sm" onclick="exportImpactOnlineCsv('muc1')">⬇ Xuất CSV</button>
+          </div>
+          <div class="nui-table-wrap nui-table-full">${renderArrTbl(d1)}</div>
+        </div>
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head"><h4 class="nui-card-title">📈 Biểu đồ Impact Online theo tháng</h4></div>
+          <div class="nui-chart-wrap"><canvas id="nuiChartOnlineImpact"></canvas></div>
+        </div>
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <h4 class="nui-card-title">📅 2. Impact theo tháng (Năm 2026)</h4>
+            <button type="button" class="nui-btn-sm" onclick="exportImpactOnlineCsv('muc2')">⬇ Xuất CSV</button>
+          </div>
+          <div class="nui-table-wrap nui-table-full">${renderArrTbl(d2, { sortCfg: NUI_STATE.tab4OnlineMonthSort, sortFn: 'nuiSortTab4OnlineMonth' })}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function drawTab4OnlineImpactChart() {
+    const d2 = NUI_GS_STATE.impactOnlineMuc2;
+    if (!Array.isArray(d2) || d2.length < 3) return;
+    const labels = [], vals = [];
+    for (let r = 1; r < d2.length; r++) {
+      const row = d2[r];
+      if (!row || !row.length) continue;
+      const name = String(row[0] || '').trim();
+      if (!name || /tổng|total/i.test(name)) continue;
+      const pctNum = parseVnPct(row[5]);
+      if (pctNum != null && pctNum > 0) {
+        labels.push('T' + name);
+        vals.push(+pctNum.toFixed(2));
+      }
+    }
+    if (!labels.length) return;
+    makeNuiChart('nuiChartOnlineImpact', {
+      type: 'line',
+      data: { labels, datasets: [{ label: 'Tỷ lệ Impact Online (%)', data: vals, borderColor: '#0ea5e9', backgroundColor: 'rgba(14,165,233,0.16)', fill: true, tension: 0.35 }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+    });
+  }
+
+  /* ========================================================================
+     TAB 6: CÁC TỆP TRIỂN KHAI (8, Các tệp triển khai)
+     ======================================================================== */
+  function renderTab6TiepTrienKhai(body) {
+    const st = typeof TIEP_TRIEN_KHAI_STATE !== 'undefined' ? TIEP_TRIEN_KHAI_STATE : null;
+    if (!st || (!st.fnb && !st.booking && !st.retail && !st.taiky)) {
+      body.innerHTML = loadingCard('Đang tải dữ liệu sheet "Các tiệp triển khai" qua Google Service Account…');
+      return;
+    }
+
+    const validSecs = ['fnb', 'booking', 'retail', 'taiky', 'poslock'];
+    const sec = validSecs.includes(NUI_STATE.tab6Section) ? NUI_STATE.tab6Section : 'fnb';
+    const subBar = `
+      <div class="nui-subbar">
+        <div class="nui-seg-group">
+          <button type="button" class="nui-seg-btn${sec === 'fnb' ? ' active' : ''}" onclick="nuiSetTab6Section('fnb')">🍔 F&amp;B lớn / lỗi</button>
+          <button type="button" class="nui-seg-btn${sec === 'booking' ? ' active' : ''}" onclick="nuiSetTab6Section('booking')">🏨 Booking (3 sao)</button>
+          <button type="button" class="nui-seg-btn${sec === 'retail' ? ' active' : ''}" onclick="nuiSetTab6Section('retail')">🛒 Retail lớn (HĐĐT)</button>
+          <button type="button" class="nui-seg-btn${sec === 'taiky' ? ' active' : ''}" onclick="nuiSetTab6Section('taiky')">🔄 Tái ký</button>
+          <button type="button" class="nui-seg-btn${sec === 'poslock' ? ' active' : ''}" onclick="nuiSetTab6Section('poslock')">🔒 POS Lock</button>
+        </div>
+        <button type="button" class="nui-btn-sm nui-btn-primary" onclick="exportAllTiepTrienKhaiCsv()">⬇ Xuất CSV Tất Cả Tệp</button>
+      </div>
+    `;
+
+    let html = '';
+    if (sec === 'fnb' && st.fnb) html = buildTab6Fnb(st.fnb);
+    else if (sec === 'booking' && st.booking) html = buildTab6Booking(st.booking);
+    else if (sec === 'retail' && st.retail) html = buildTab6Retail(st.retail);
+    else if (sec === 'taiky' && st.taiky) html = buildTab6TaiKy(st.taiky);
+    else if (sec === 'poslock' && st.posLock) html = buildTab6PosLock(st.posLock);
+
+    body.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">${subBar}${html}</div>`;
+  }
+
+  window.nuiSetTab6Section = function (s) { NUI_STATE.tab6Section = s; renderActiveNewUiTab(); };
+  window.nuiSetTab6FnbSearch = function (v) { NUI_STATE.tab6FnbSearch = v || ''; renderActiveNewUiTab(); };
+
+  function buildTab6Fnb(parsed) {
+    const q = (NUI_STATE.tab6FnbSearch || '').trim().toLowerCase();
+    const items = (parsed.items || []).filter(it => !q || it.name.toLowerCase().includes(q));
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🍔 F&amp;B Lớn / Lỗi (${esc(parsed.month || '')})</h3>
+            <div class="nui-card-sub">Tổng case: <b>${n0(parsed.grandTotal)}</b> · Tỷ lệ lỗi: <b style="color:var(--nui-bad)">${esc(parsed.errorRateRow?.value || '')}</b></div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="nuiInp_tab6Fnb" type="text" placeholder="🔍 Lọc nhóm lỗi..." value="${esc(NUI_STATE.tab6FnbSearch)}" oninput="nuiSetTab6FnbSearch(this.value)" style="width:165px;font-size:12px;padding:5px 9px">
+            <button type="button" class="nui-btn-sm" onclick="exportTiepFnbCsv()">⬇ Xuất CSV</button>
+          </div>
+        </div>
+        <div class="nui-table-wrap">
+          <table class="nui-table">
+            <thead><tr><th>STT</th><th class="l">Nhóm Lỗi / Vấn Đề Phát Sinh</th><th>Số Lượng</th><th>Tỷ Trọng</th></tr></thead>
+            <tbody>
+              ${items.map(it => `<tr>
+                <td style="text-align:center;color:var(--nui-mut)">${it.id}</td>
+                <td class="l" style="font-weight:600">${esc(it.name)}</td>
+                <td style="text-align:center;font-weight:700">${n0(it.count)}</td>
+                <td style="text-align:center;font-weight:700">${it.pct.toFixed(2)}%</td>
+              </tr>`).join('')}
+            </tbody>
+            <tfoot>
+              <tr><td style="text-align:center">∑</td><td class="l">${esc(parsed.totalRow?.name || 'TỔNG')}</td><td style="text-align:center">${n0(parsed.grandTotal)}</td><td style="text-align:center">100.00%</td></tr>
+              <tr><td style="text-align:center;color:var(--nui-bad)">⚠️</td><td class="l" style="color:var(--nui-bad)">${esc(parsed.errorRateRow?.name || '')}</td><td colspan="2" style="text-align:center;color:var(--nui-bad)">${esc(parsed.errorRateRow?.value || '')}</td></tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function computeConsecutiveSpans(rows, getKey) {
+    const spans = new Array(rows.length).fill(0);
+    let i = 0;
+    while (i < rows.length) {
+      const key = String(getKey(rows[i]) || '').trim();
+      let j = i + 1;
+      if (key) {
+        while (j < rows.length && String(getKey(rows[j]) || '').trim() === key) j++;
+      }
+      spans[i] = j - i;
+      i = j;
+    }
+    return spans;
+  }
+
+  function buildTab6Booking(parsed) {
+    const t1Tot = parsed.tbl1?.total || [];
+    const t2Rows = parsed.tbl2?.rows || [];
+    const t2Spans = computeConsecutiveSpans(t2Rows, r => r.group);
+    const t3Rows = parsed.tbl3?.rows || [];
+    const t3Spans = computeConsecutiveSpans(t3Rows, r => r.group);
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🏨 Booking (3 sao) — ${esc(parsed.month || '')}</h3>
+            <div class="nui-card-sub">Tổng khách: <b>${esc(t1Tot[1] || '–')}</b> · Khách Impact: <b>${esc(t1Tot[3] || '–')}</b> (${esc(t1Tot[4] || '–')})</div>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="exportTiepBookingCsv()">⬇ Xuất CSV</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">Tình Trạng Trao Đổi</th><th>Số Lượng</th><th>% Tiếp Cận TT</th><th>Khách Impact</th><th>% Impact</th></tr></thead>
+              <tbody>
+                ${(parsed.tbl1?.rows || []).map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  <td class="l" style="font-weight:600">${esc(r[0])}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[1])}</td>
+                  <td style="text-align:center;color:var(--nui-online)">${esc(r[2])}</td>
+                  <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(r[3])}</td>
+                  <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(r[4])}</td>
+                </tr>`).join('')}
+              </tbody>
+              ${parsed.tbl1?.total ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(t1Tot[0])}</td><td style="text-align:center">${esc(t1Tot[1])}</td><td style="text-align:center">${esc(t1Tot[2])}</td><td style="text-align:center">${esc(t1Tot[3])}</td><td style="text-align:center">${esc(t1Tot[4])}</td></tr></tfoot>` : ''}
+            </table>
+          </div>
+          <div class="nui-grid-2">
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead><tr><th>STT</th><th class="l">Nhóm Vấn Đề</th><th class="l">Nội Dung Lỗi / Hạn Chế</th><th>SL</th></tr></thead>
+                <tbody>
+                  ${t2Rows.map((r, i) => `<tr>
+                    <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                    ${t2Spans[i] > 0 ? `<td class="l"${t2Spans[i] > 1 ? ` rowspan="${t2Spans[i]}"` : ''} style="font-weight:700;color:var(--nui-online);white-space:normal;min-width:155px;vertical-align:middle;border-right:1px solid var(--nui-border)">${esc(r.group)}</td>` : ''}
+                    <td class="l" style="white-space:normal;min-width:200px">${esc(r.content)}</td>
+                    <td style="text-align:center;font-weight:700">${esc(r.count)}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead><tr><th>STT</th><th class="l">${esc(parsed.tbl3?.headers?.[0] || 'Nhóm vấn đề chính')}</th><th class="l">${esc(parsed.tbl3?.headers?.[1] || 'Chi tiết')}</th></tr></thead>
+                <tbody>
+                  ${t3Rows.map((r, i) => `<tr>
+                    <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                    ${t3Spans[i] > 0 ? `<td class="l"${t3Spans[i] > 1 ? ` rowspan="${t3Spans[i]}"` : ''} style="font-weight:700;color:var(--nui-offline);white-space:normal;min-width:155px;vertical-align:middle;border-right:1px solid var(--nui-border)">${esc(r.group)}</td>` : ''}
+                    <td class="l" style="white-space:normal;min-width:200px">${esc(r.content)}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildTab6Retail(parsed) {
+    const t1Tot = parsed.tbl1?.total || [];
+    const renderSimpleTbl = (tblObj, col1, col2, col3) => {
+      if (!tblObj || !Array.isArray(tblObj.rows)) return '';
+      return `
+        <div class="nui-table-wrap">
+          <table class="nui-table">
+            <thead><tr><th>STT</th><th class="l">${col1}</th><th>${col2}</th>${col3 ? `<th>${col3}</th>` : ''}</tr></thead>
+            <tbody>
+              ${tblObj.rows.map((r, i) => `<tr>
+                <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                <td class="l" style="font-weight:600;white-space:normal;min-width:190px">${esc(r[0])}</td>
+                <td style="text-align:center;font-weight:700">${esc(r[1])}</td>
+                ${col3 ? `<td style="text-align:center">${esc(r[2])}</td>` : ''}
+              </tr>`).join('')}
+            </tbody>
+            ${tblObj.total ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(tblObj.total[0])}</td><td style="text-align:center">${esc(tblObj.total[1])}</td>${col3 ? `<td style="text-align:center">${esc(tblObj.total[2])}</td>` : ''}</tr></tfoot>` : ''}
+          </table>
+        </div>
+      `;
+    };
+    const hasKat = (parsed.tbl4?.rows || []).some(r => r[4] && String(r[4]).trim() !== '');
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🛒 Retail Lớn (dùng HĐĐT) — ${esc(parsed.month || '')}</h3>
+            <div class="nui-card-sub">Tổng GH: <b>${esc(t1Tot[1] || '–')}</b> · Khách Impact: <b>${esc(t1Tot[3] || '–')}</b> (${esc(t1Tot[4] || '–')})</div>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="exportTiepRetailCsv()">⬇ Xuất CSV</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">Thực Trạng Cửa Hàng / Công Ty</th><th>Số Lượng</th><th>% Tiếp Cận TT</th><th>Khách Impact</th><th>% Impact</th></tr></thead>
+              <tbody>
+                ${(parsed.tbl1?.rows || []).map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  <td class="l" style="font-weight:600">${esc(r[0])}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[1])}</td>
+                  <td style="text-align:center">${esc(r[2])}</td>
+                  <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(r[3])}</td>
+                  <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(r[4])}</td>
+                </tr>`).join('')}
+              </tbody>
+              ${parsed.tbl1?.total ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(t1Tot[0])}</td><td style="text-align:center">${esc(t1Tot[1])}</td><td style="text-align:center">${esc(t1Tot[2])}</td><td style="text-align:center">${esc(t1Tot[3])}</td><td style="text-align:center">${esc(t1Tot[4])}</td></tr></tfoot>` : ''}
+            </table>
+          </div>
+          <div class="nui-grid-2">
+            ${renderSimpleTbl(parsed.tbl2, 'Hình Thức Trao Đổi', 'Số Lượng', 'Tỷ Lệ (%)')}
+            ${renderSimpleTbl(parsed.tblUsage, 'Tình Trạng Sử Dụng Phần Mềm HĐĐT', 'Số Lượng', 'Tỷ Lệ (%)')}
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">${esc(parsed.tbl3?.headers?.[0] || 'Nhóm Nguyên Nhân')}</th><th class="l">${esc(parsed.tbl3?.headers?.[1] || 'Phân Tích Thực Tế')}</th><th>${esc(parsed.tbl3?.headers?.[2] || 'Số GH')}</th></tr></thead>
+              <tbody>
+                ${(parsed.tbl3?.rows || []).map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  <td class="l" style="font-weight:700;color:var(--nui-bad)">${esc(r[0])}</td>
+                  <td class="l" style="white-space:normal;min-width:220px">${esc(r[1])}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[2])}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="nui-table-wrap">
+            <table class="nui-table">
+              <thead><tr><th>STT</th><th class="l">${esc(parsed.tbl4?.headers?.[0] || 'Nhóm Vấn Đề')}</th><th class="l">${esc(parsed.tbl4?.headers?.[1] || 'Vấn Đề KH Phản Ánh')}</th><th>${esc(parsed.tbl4?.headers?.[2] || 'Số GH')}</th><th class="l">${esc(parsed.tbl4?.headers?.[3] || 'Đề Xuất')}</th>${hasKat ? `<th class="l">${esc(parsed.tbl4?.headers?.[4] || 'Ý Kiến KAT')}</th>` : ''}</tr></thead>
+              <tbody>
+                ${(parsed.tbl4?.rows || []).map((r, i) => `<tr>
+                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                  <td class="l" style="font-weight:700;color:var(--nui-online)">${esc(r[0])}</td>
+                  <td class="l" style="white-space:normal;min-width:200px">${esc(r[1])}</td>
+                  <td style="text-align:center;font-weight:700">${esc(r[2])}</td>
+                  <td class="l" style="white-space:normal;min-width:200px">${esc(r[3] || '–')}</td>
+                  ${hasKat ? `<td class="l" style="white-space:normal;min-width:220px">${r[4] ? esc(r[4]).replace(/\n/g, '<br>') : '–'}</td>` : ''}
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildTab6TaiKy(parsed) {
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🔄 Nhóm Hỗ Trợ Tái Ký (${esc(parsed.month || '')})</h3>
+            <div class="nui-card-sub">Tổng gian hàng: <b>${n0(parsed.grandTotal)}</b></div>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="exportTiepTaiKyCsv()">⬇ Xuất CSV</button>
+        </div>
+        <div class="nui-table-wrap">
+          <table class="nui-table">
+            <thead><tr><th>STT</th><th class="l">Tình Trạng Gian Hàng Trước Khi SC Đi</th><th>Số Lượng GH</th><th>Hỗ Trợ Thành Công</th><th>Tỷ Lệ Thành Công</th></tr></thead>
+            <tbody>
+              ${(parsed.items || []).map((it, i) => `<tr>
+                <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                <td class="l" style="font-weight:700">${esc(it.name)}</td>
+                <td style="text-align:center;font-weight:700">${n0(it.count)}</td>
+                <td style="text-align:center;color:var(--nui-ok);font-weight:700">${it.success != null ? n0(it.success) : esc(it.rawSuccess || '–')}</td>
+                <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(it.rate || '–')}</td>
+              </tr>`).join('')}
+            </tbody>
+            ${parsed.totalRow ? `<tfoot><tr>
+              <td style="text-align:center">∑</td><td class="l">${esc(parsed.totalRow.name)}</td>
+              <td style="text-align:center">${n0(parsed.totalRow.count)}</td>
+              <td style="text-align:center;color:var(--nui-ok)">${parsed.totalRow.success != null ? n0(parsed.totalRow.success) : '–'}</td>
+              <td style="text-align:center;color:var(--nui-ok)">${esc(parsed.totalRow.rate || '–')}</td>
+            </tr></tfoot>` : ''}
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildTab6PosLock(parsed) {
+    return `
+      <div class="nui-card">
+        <div class="nui-card-head">
+          <div>
+            <h3 class="nui-card-title">🔒 Tệp Gọi Data Máy POS Lock (${esc(parsed.month || '')})</h3>
+            <div class="nui-card-sub">Tổng: <b>${n0(parsed.grandTotal)}</b></div>
+          </div>
+          <button type="button" class="nui-btn-sm" onclick="exportTiepPosLockCsv()">⬇ Xuất CSV</button>
+        </div>
+        <div class="nui-table-wrap">
+          <table class="nui-table">
+            <thead><tr><th>STT</th><th class="l">Nhóm Kết Quả Gọi Data POS Lock</th><th>Số Lượng</th><th>Tỷ Lệ</th></tr></thead>
+            <tbody>
+              ${(parsed.items || []).map((it, i) => `<tr>
+                <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                <td class="l" style="font-weight:700">${esc(it.name)}</td>
+                <td style="text-align:center;font-weight:700">${n0(it.count)}</td>
+                <td style="text-align:center;font-weight:700">${esc(it.rate || '')}</td>
+              </tr>`).join('')}
+            </tbody>
+            ${parsed.totalRow ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(parsed.totalRow.name)}</td><td style="text-align:center">${n0(parsed.totalRow.count)}</td><td style="text-align:center">${esc(parsed.totalRow.rate || '100%')}</td></tr></tfoot>` : ''}
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  /* ========================================================================
+     5. BOOTSTRAP ĐỘC LẬP CHO new_dashboard.html
+     ======================================================================== */
+  function wrapRenderHook(fnName) {
+    const orig = window[fnName];
+    if (typeof orig !== 'function' || orig._nuiWrapped) return;
+    const wrapped = function () {
+      const res = orig.apply(this, arguments);
+      scheduleNewUiRefresh();
+      return res;
+    };
+    wrapped._nuiWrapped = true;
+    window[fnName] = wrapped;
+  }
+
+  ['renderAtcOffline', 'renderTiepTrienKhai'].forEach(wrapRenderHook);
+
+  function bootstrapNewDashboard() {
+    if (typeof initTheme === 'function') initTheme();
+    const curTheme = document.body.getAttribute('data-theme') || 'dark';
+    const themeBtn = $('nuiThemeBtn');
+    if (themeBtn) themeBtn.innerHTML = curTheme === 'dark' ? '🌙 Tối' : '☀️ Sáng';
+
+    try {
+      if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1' && $('nuiApp')) {
+        $('nuiApp').classList.add('is-collapsed');
+        if ($('nuiCollapseBtn')) $('nuiCollapseBtn').textContent = '▶';
+      }
+    } catch (e) {}
+
+    let initTab = 'quanso';
+    try {
+      const h = (window.location.hash || '').replace(/^#/, '').trim();
+      const saved = localStorage.getItem(NEW_TAB_KEY);
+      if (NUI_TABS.some(t => t.id === h)) initTab = h;
+      else if (NUI_TABS.some(t => t.id === saved)) initTab = saved;
+    } catch (e) {}
+
+    try {
+      const rawExp = localStorage.getItem(SIDEBAR_EXPANDED_KEY);
+      if (rawExp) {
+        const arr = JSON.parse(rawExp);
+        if (Array.isArray(arr)) arr.forEach(id => NUI_STATE.expandedTabs.add(id));
+      }
+    } catch (e) {}
+    NUI_STATE.expandedTabs.add(initTab);
+
+    initOfflineSnapshotLocally();
+    switchNewUiTab(initTab, false);
+    loadNewUiGoogleSheets(false);
+    loadOfflineEffGoogleSheets(false);
+    loadTienOnlineGoogleSheets(false);
+    loadDataTonTab2GoogleSheets(false);
+    loadMucTieuGoogleSheets(false);
+    if (typeof loadTiepTrienKhaiData === 'function') loadTiepTrienKhaiData(false, true);
+    if (typeof loadAtcOffline === 'function') loadAtcOffline(false, true);
+  }
+
+  window.loadNewUiGoogleSheets = loadNewUiGoogleSheets;
+  bootstrapNewDashboard();
+})();

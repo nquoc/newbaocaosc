@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Báo Cáo Tổng Hợp SC — Giao Diện Mới</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon.png">
+  <link rel="shortcut icon" href="favicon.ico">
+  <link rel="stylesheet" href="css/new_ui.css?v=20261206_1717">
+</head>
+<body data-theme="dark">
+
+  <!-- Toast thông báo -->
+  <div id="toast" class="toast" style="display:none"></div>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="nuiMobileBackdrop" class="nui-mobile-backdrop" onclick="nuiToggleMobileMenu(false)"></div>
+
+  <div class="nui-app" id="nuiApp">
+    <!-- ==================== SIDEBAR MENU BÊN TRÁI ==================== -->
+    <aside class="nui-sidebar" id="nuiSidebar">
+      <div class="nui-sb-head">
+        <div class="nui-sb-brand">
+          <img src="assets/kiotviet-icon.png" alt="KiotViet" class="nui-sb-logo">
+          <div class="nui-sb-brand-txt">
+            <div class="nui-sb-title">SC Analytics</div>
+            <div class="nui-sb-sub">Google Service Account</div>
+          </div>
+        </div>
+        <button type="button" class="nui-sb-collapse" id="nuiCollapseBtn" onclick="nuiToggleSidebarCollapse()" title="Thu gọn / Mở rộng menu trái">◀</button>
+      </div>
+
+      <div class="nui-sb-section-label">BỐ CỤC TRÌNH BÀY</div>
+      <nav class="nui-sb-nav" id="nuiSidebarNav">
+        <!-- Render động theo NUI_TABS & sub-items trong js/new_ui.js -->
+      </nav>
+
+      <div class="nui-sb-footer">
+        <div class="nui-sb-source" title="Đọc trực tiếp từ Google Spreadsheet 1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY">
+          <span class="nui-dot-live"></span>
+          <span class="nui-sb-source-txt">Sheet: 1Wght...cpKEY</span>
+        </div>
+        <button type="button" class="nui-sb-back-btn" onclick="window.location.href='index.html'" title="Quay về giao diện web cũ (index.html)">
+          <span>🔙</span>
+          <span class="nui-sb-back-txt">Quay lại Giao diện cũ</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ==================== NỘI DUNG CHÍNH BÊN PHẢI ==================== -->
+    <div class="nui-main">
+      <header class="nui-header">
+        <div class="nui-header-left">
+          <button type="button" class="nui-mobile-menu-btn" onclick="nuiToggleMobileMenu(true)" title="Mở menu">☰</button>
+          <div>
+            <div class="nui-breadcrumb" id="nuiBreadcrumb">Báo Cáo Tổng Hợp SC / Tab 1</div>
+            <h1 class="nui-page-title" id="nuiPageTitle">👥 Quân số</h1>
+          </div>
+        </div>
+
+        <div class="nui-header-actions">
+          <span id="nuiSyncBadge" class="nui-sync-pill is-load">⏳ Đang kết nối GG Service…</span>
+          <button type="button" id="nuiThemeBtn" onclick="nuiToggleTheme()" class="nui-icon-btn" title="Chuyển chế độ Sáng / Tối">🌙 Tối</button>
+          <button type="button" id="nuiReloadBtn" onclick="reloadAllFromNewUi()" class="nui-primary-btn" title="Đọc lại toàn bộ sheet qua Google Service Account">
+            <span id="nuiReloadIcon">🔄</span>
+            <span>Làm mới Google Sheets</span>
+          </button>
+          <button type="button" class="nui-ghost-btn" onclick="window.location.href='index.html'" title="Về giao diện cũ">🔙 Giao diện cũ</button>
+        </div>
+      </header>
+
+      <main class="nui-content" id="nuiTabBody">
+        <div class="nui-loading-card">⏳ Đang khởi tạo Giao diện mới và kết nối Google Service Account…</div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Scripts: Chỉ nạp thư viện + module Service Account & chuẩn hóa (KHÔNG nạp app.js / không gọi Apps Script API) -->
+  <script src="chart.umd.min.js"></script>
+  <script src="snapshot.js"></script>
+  <script src="js/snapshot_tiep_trien_khai.js?v=20261205_1610"></script>
+  <script src="js/snapshot_atc_offline.js?v=20261205_1610"></script>
+  <script src="js/config.js?v=20261205_1610"></script>
+  <script src="js/utils.js?v=20261205_1610"></script>
+  <script src="js/google_sheets_service.js?v=20261205_1610"></script>
+  <script src="js/tab_overview.js?v=20261206_1525"></script>
+  <script src="js/tab_baocaosc.js?v=20261205_1610"></script>
+  <script src="js/tab_impactonline.js?v=20261205_1610"></script>
+  <script src="js/tab_atcoffline.js?v=20261205_1610"></script>
+  <script src="js/new_ui.js?v=20261206_1812"></script></script>
+</body>
+</html>
