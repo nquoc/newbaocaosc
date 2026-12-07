@@ -12,6 +12,7 @@
   const CACHE_KEY_NUI_GS = 'nui_google_sheets_v1';
   const CACHE_KEY_NUI_OFFLINE_EFF = 'nui_offline_eff_v1';
   const CACHE_KEY_NUI_TIEN_ONLINE = 'nui_tien_online_v1';
+  const CACHE_KEY_NUI_ONLINE_EFF = 'nui_online_eff_monthly_v1';
   const CACHE_KEY_NUI_DATATON_TAB2 = 'nui_dataton_tab2_v1';
   const CACHE_KEY_NUI_MUCTIEU = 'nui_muctieu_sheet46_v1';
   const MAIN_SPREADSHEET_ID = '1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY';
@@ -23,6 +24,20 @@
   const TIEN_ONLINE_SPREADSHEET_ID = '1hrK6jaADsResGrHDfWEhGpNRsQbwNk4XoCwiWn2eGGU';
   const TIEN_ONLINE_RANGES = [
     "'Chấm call'!A1:O" // gid=132735343 (Kiểm soát call Online của Tiến)
+  ];
+  const ONLINE_EFF_SOURCES = [
+    {
+      monthNum: 11,
+      monthLabel: 'Tháng 11',
+      spreadsheetId: '1PRoPt7TAC-8Z4asw45NQgGV0VAxm9R2gIw_My-qPCrE',
+      range: "'Report ONLINE'!CU1:DR17" // gid=778768244 (THỐNG KÊ THEO THÁNG T11)
+    },
+    {
+      monthNum: 10,
+      monthLabel: 'Tháng 10',
+      spreadsheetId: '13i6AIWdLqAhAjlakhCvO3xK_Xa_l0RQO2TbXwuITvs4',
+      range: "'Report ONLINE'!CS1:DO17" // gid=778768244 (THỐNG KÊ THEO THÁNG T10)
+    }
   ];
   const DATATON_TAB2_RANGES = [
     "'Data tồn offline'!A1:U", // gid=744078702 (Data tồn offline)
@@ -145,6 +160,15 @@
     records: []
   };
 
+  const NUI_ONLINE_EFF_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    months: []
+  };
+
   const NUI_DATATON_STATE = {
     loaded: false,
     loading: false,
@@ -176,6 +200,11 @@
     tab2OnlineEvalFilter: 'all',
     tab2OnlineQuery: '',
     tab2OnlineShowAll: false,
+    tab2OnlineEffMonth: 11,
+    tab2OnlineEffRegion: 'all',
+    tab2OnlineEffStatus: 'all',
+    tab2OnlineEffQuery: '',
+    tab2OnlineEffSort: { k: 'totalCall', dir: -1 },
     tab2DataTonChannel: 'all',
     tab2DataTonMonth: 'all',
     tab2DataTonProduct: 'all',
@@ -215,6 +244,7 @@
   window.NUI_GS_STATE = NUI_GS_STATE;
   window.NUI_OFFLINE_EFF_STATE = NUI_OFFLINE_EFF_STATE;
   window.NUI_TIEN_ONLINE_STATE = NUI_TIEN_ONLINE_STATE;
+  window.NUI_ONLINE_EFF_STATE = NUI_ONLINE_EFF_STATE;
   window.NUI_DATATON_STATE = NUI_DATATON_STATE;
   window.NUI_MUCTIEU_STATE = NUI_MUCTIEU_STATE;
 
@@ -812,6 +842,247 @@
   }
 
   /* ========================================================================
+     2B2. NĂNG SUẤT & TALKTIME ONLINE THEO THÁNG (Sheet: Report ONLINE T10 & T11)
+     ======================================================================== */
+  function parseOnlineEffNum(val) {
+    if (val == null || val === '') return 0;
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    const s = String(val).trim();
+    if (!s || s === '-' || s === '–' || s.toUpperCase().includes('#DIV/0')) return 0;
+    const cleaned = s.replace(/%/g, '').trim();
+    if (/^-?\d+(\.\d+)?$/.test(cleaned)) {
+      const n = parseFloat(cleaned);
+      return isNaN(n) ? 0 : n;
+    }
+    return parseVnNumber(s);
+  }
+
+  function parseHmsToSec(val) {
+    const s = String(val || '').trim();
+    if (!s || s === '-' || s === '–') return 0;
+    const parts = s.split(':').map(p => parseInt(p, 10));
+    if (parts.some(isNaN)) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return parts[0] || 0;
+  }
+
+  function formatSecToHms(sec) {
+    if (sec == null || isNaN(sec) || sec <= 0) return '0:00:00';
+    const total = Math.round(sec);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function parseOnlineEffMonthRows(rows, srcMeta) {
+    if (!Array.isArray(rows) || rows.length < 3) return null;
+    const title = String((rows[0] && rows[0][0]) || `THỐNG KÊ THEO THÁNG T${srcMeta.monthNum}`).trim();
+    const headerRow = (rows[1] || []).map(c => String(c || '').trim());
+    const hLow = headerRow.map(h => h.toLowerCase());
+
+    const findIdx = (re, def = -1) => {
+      const idx = hLow.findIndex(h => re.test(h));
+      return idx >= 0 ? idx : def;
+    };
+
+    const cTeam = findIdx(/tổng\s*team/, 0);
+    const cAltName = findIdx(/tên\s*update/, -1);
+    const cWorkDays = findIdx(/ngày\s*công/, 1);
+    const cLevel = findIdx(/^level$/, 2);
+    const cTotalCall = findIdx(/^tổng\s*call$/, -1);
+    const cSuccessCall = findIdx(/sl\s*call\s*kết\s*nối/, -1);
+    const cSuccessRate = findIdx(/t[ỉỷ]\s*lệ\s*kết\s*nối/, -1);
+    const cKpi = findIdx(/^kpi$/, -1);
+    const cTalktime = findIdx(/^talktime$/, -1);
+    const cAchieved = findIdx(/thực\s*đạt/, -1);
+    const cTtPerCall = findIdx(/talktime\/call/, -1);
+
+    const hourCols = [];
+    headerRow.forEach((lbl, idx) => {
+      if (/^\d{1,2}\s*-\s*\d{1,2}h$/i.test(lbl)) {
+        hourCols.push({ idx, label: lbl.replace(/\s+/g, '') });
+      }
+    });
+
+    const staffRows = [];
+    const regionRows = [];
+    let pendingBuffer = [];
+
+    const parseRowObj = (r, idx) => {
+      const rawName = String(r[cTeam] || '').trim();
+      if (!rawName) return null;
+      const altName = cAltName >= 0 ? String(r[cAltName] || '').trim() : '';
+      const isRegionSummary = /miền\s*(nam|bắc)/i.test(rawName);
+      const codeMatch = rawName.match(/\((\d+)\)/);
+      const shortName = rawName.includes(',') ? rawName.split(',')[0].trim() : rawName;
+      const hourly = hourCols.map(hc => parseOnlineEffNum(r[hc.idx]));
+      const totalCall = cTotalCall >= 0 ? parseOnlineEffNum(r[cTotalCall]) : 0;
+      const successCall = cSuccessCall >= 0 ? parseOnlineEffNum(r[cSuccessCall]) : 0;
+      const successRate = cSuccessRate >= 0 ? parseOnlineEffNum(r[cSuccessRate]) : 0;
+      const kpiStr = cKpi >= 0 ? String(r[cKpi] || '').trim() : '';
+      const talktimeStr = cTalktime >= 0 ? String(r[cTalktime] || '').trim() : '';
+      const achievedStr = cAchieved >= 0 ? String(r[cAchieved] || '').trim() : '';
+      const ttPerCallStr = cTtPerCall >= 0 ? String(r[cTtPerCall] || '').trim() : '';
+      const kpiSec = parseHmsToSec(kpiStr);
+      const talktimeSec = parseHmsToSec(talktimeStr);
+      const ttPerCallSec = parseHmsToSec(ttPerCallStr);
+      const isAchieved = /^đạt$/i.test(achievedStr);
+
+      return {
+        rowNum: idx + 1,
+        rawName,
+        shortName,
+        code: codeMatch ? codeMatch[1] : '',
+        altName,
+        isRegionSummary,
+        region: '',
+        workDays: cWorkDays >= 0 ? parseOnlineEffNum(r[cWorkDays]) : 0,
+        level: cLevel >= 0 ? parseOnlineEffNum(r[cLevel]) : 0,
+        hourly,
+        totalCall,
+        successCall,
+        successRate,
+        kpiStr,
+        kpiSec,
+        talktimeStr,
+        talktimeSec,
+        achievedStr,
+        isAchieved,
+        ttPerCallStr,
+        ttPerCallSec
+      };
+    };
+
+    for (let i = 2; i < rows.length; i++) {
+      const item = parseRowObj(rows[i] || [], i);
+      if (!item) continue;
+      if (item.isRegionSummary) {
+        const reg = /miền\s*nam/i.test(item.rawName) ? 'Miền Nam' : 'Miền Bắc';
+        item.region = reg;
+        pendingBuffer.forEach(p => {
+          p.region = reg;
+          staffRows.push(p);
+        });
+        pendingBuffer = [];
+        regionRows.push(item);
+      } else {
+        pendingBuffer.push(item);
+      }
+    }
+    if (pendingBuffer.length) {
+      pendingBuffer.forEach(p => {
+        p.region = 'Khác';
+        staffRows.push(p);
+      });
+    }
+
+    if (!staffRows.length && !regionRows.length) return null;
+
+    return {
+      monthNum: srcMeta.monthNum,
+      monthLabel: srcMeta.monthLabel,
+      spreadsheetId: srcMeta.spreadsheetId,
+      range: srcMeta.range,
+      title,
+      hourCols: hourCols.map(h => h.label),
+      staffRows,
+      regionRows
+    };
+  }
+
+  function applyOnlineEffResults(results, source, timeStr) {
+    const months = [];
+    for (const item of (results || [])) {
+      const srcMeta = ONLINE_EFF_SOURCES.find(s => s.monthNum === item.monthNum);
+      if (!srcMeta) continue;
+      const vals = Array.isArray(item.valueRanges) && item.valueRanges[0] && Array.isArray(item.valueRanges[0].values)
+        ? item.valueRanges[0].values
+        : [];
+      const parsed = parseOnlineEffMonthRows(vals, srcMeta);
+      if (parsed) months.push(parsed);
+    }
+    months.sort((a, b) => b.monthNum - a.monthNum);
+    NUI_ONLINE_EFF_STATE.months = months;
+    NUI_ONLINE_EFF_STATE.loaded = true;
+    NUI_ONLINE_EFF_STATE.error = '';
+    NUI_ONLINE_EFF_STATE.source = source;
+    NUI_ONLINE_EFF_STATE.timeStr = timeStr || '';
+    if (months.length && !months.some(m => m.monthNum === NUI_STATE.tab2OnlineEffMonth)) {
+      NUI_STATE.tab2OnlineEffMonth = months[0].monthNum;
+    }
+    return months;
+  }
+
+  let _nuiOnlineEffPromise = null;
+
+  async function loadOnlineEffGoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_ONLINE_EFF_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_ONLINE_EFF);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.results)) {
+          applyOnlineEffResults(cached.results, 'cache', cached.timeStr || '');
+          if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiOnlineEffPromise) return _nuiOnlineEffPromise;
+    NUI_ONLINE_EFF_STATE.loading = true;
+    if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+
+    _nuiOnlineEffPromise = (async () => {
+      try {
+        const settled = await Promise.allSettled(
+          ONLINE_EFF_SOURCES.map(async src => {
+            const json = await fetchGoogleSheetsBatchGet(src.spreadsheetId, [src.range], false);
+            return { monthNum: src.monthNum, valueRanges: json && json.valueRanges ? json.valueRanges : [] };
+          })
+        );
+        const results = [];
+        const errors = [];
+        settled.forEach((res, idx) => {
+          if (res.status === 'fulfilled') results.push(res.value);
+          else errors.push(`T${ONLINE_EFF_SOURCES[idx].monthNum}: ${res.reason && res.reason.message ? res.reason.message : 'Lỗi kết nối'}`);
+        });
+
+        if (!results.length) {
+          throw new Error(errors.join(' | ') || 'Không đọc được dữ liệu Report ONLINE.');
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        applyOnlineEffResults(results, 'live', timeStr);
+        if (errors.length) NUI_ONLINE_EFF_STATE.error = errors.join(' | ');
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ results, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_ONLINE_EFF);
+        } catch (e) {}
+
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } catch (err) {
+        console.error('[Tab 2 Online Eff Error]:', err);
+        NUI_ONLINE_EFF_STATE.error = err.message || 'Lỗi đọc sheet Report ONLINE (T10 & T11)';
+        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+      } finally {
+        NUI_ONLINE_EFF_STATE.loading = false;
+        _nuiOnlineEffPromise = null;
+      }
+    })();
+
+    return _nuiOnlineEffPromise;
+  }
+
+  /* ========================================================================
      2C. DATA TỒN ONLINE & OFFLINE (Sheet: Data tồn offline & Data tồn online)
      ======================================================================== */
   function parseDataTonDateTimeMs(raw) {
@@ -1231,6 +1502,7 @@
     if (tabId === 'hieusuat') {
       if (!NUI_OFFLINE_EFF_STATE.loaded && !NUI_OFFLINE_EFF_STATE.loading) loadOfflineEffGoogleSheets(false);
       if (!NUI_TIEN_ONLINE_STATE.loaded && !NUI_TIEN_ONLINE_STATE.loading) loadTienOnlineGoogleSheets(false);
+      if (!NUI_ONLINE_EFF_STATE.loaded && !NUI_ONLINE_EFF_STATE.loading) loadOnlineEffGoogleSheets(false);
       if (!NUI_DATATON_STATE.loaded && !NUI_DATATON_STATE.loading) loadDataTonTab2GoogleSheets(false);
       if (typeof loadAtcOffline === 'function' && (!ATC_OFFLINE_STATE || (!ATC_OFFLINE_STATE.nam.length && !ATC_OFFLINE_STATE.bac.length))) {
         loadAtcOffline(false, true);
@@ -1272,7 +1544,7 @@
     const btn = $('nuiReloadBtn');
     if (btn) btn.disabled = true;
     try {
-      const tasks = [loadNewUiGoogleSheets(true), loadOfflineEffGoogleSheets(true), loadTienOnlineGoogleSheets(true), loadDataTonTab2GoogleSheets(true), loadMucTieuGoogleSheets(true)];
+      const tasks = [loadNewUiGoogleSheets(true), loadOfflineEffGoogleSheets(true), loadTienOnlineGoogleSheets(true), loadOnlineEffGoogleSheets(true), loadDataTonTab2GoogleSheets(true), loadMucTieuGoogleSheets(true)];
       if (typeof loadTiepTrienKhaiData === 'function') tasks.push(loadTiepTrienKhaiData(true, true));
       if (typeof loadAtcOffline === 'function') tasks.push(loadAtcOffline(true, true));
       await Promise.allSettled(tasks);
@@ -1296,7 +1568,8 @@
     if (val == null || isNaN(val)) return '';
     const id = chart && chart.canvas ? chart.canvas.id : '';
     if (id === 'nuiChartActiveRate' || id === 'nuiChartOnlineImpact') return `${Number(val).toFixed(1)}%`;
-    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv') return `${Math.round(val)}`;
+    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff') return `${Math.round(val)}`;
+    if (id === 'nuiChartOnlineEffHourly') return Number(val) > 0 ? Number(val).toFixed(1) : '';
     if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
     if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
     return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(2)));
@@ -2735,7 +3008,468 @@
     `;
   }
 
+  function getOnlineEffMonthObj(monthNum) {
+    const months = NUI_ONLINE_EFF_STATE.months || [];
+    return months.find(m => m.monthNum === Number(monthNum)) || months[0] || null;
+  }
+
+  function getOnlineEffFilteredRows(monthObj) {
+    if (!monthObj) return [];
+    const reg = NUI_STATE.tab2OnlineEffRegion || 'all';
+    const stFilter = NUI_STATE.tab2OnlineEffStatus || 'all';
+    const q = (NUI_STATE.tab2OnlineEffQuery || '').trim().toLowerCase();
+    const sortCfg = NUI_STATE.tab2OnlineEffSort || { k: 'totalCall', dir: -1 };
+
+    const list = (monthObj.staffRows || []).filter(r => {
+      if (reg !== 'all' && r.region !== reg) return false;
+      if (stFilter === 'pass' && !r.isAchieved) return false;
+      if (stFilter === 'fail' && r.isAchieved) return false;
+      if (q) {
+        const hay = `${r.rawName} ${r.altName} ${r.shortName} ${r.code} ${r.region}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const getVal = (r, k) => {
+      if (k === 'shortName' || k === 'region') return r[k] || '';
+      if (k === 'achieved') return r.isAchieved ? 1 : 0;
+      if (k && k.startsWith('h_')) {
+        const hi = parseInt(k.slice(2), 10);
+        return (r.hourly && r.hourly[hi] != null) ? r.hourly[hi] : 0;
+      }
+      return r[k] != null ? r[k] : 0;
+    };
+
+    list.sort((a, b) => {
+      const va = getVal(a, sortCfg.k);
+      const vb = getVal(b, sortCfg.k);
+      if (typeof va === 'string' || typeof vb === 'string') {
+        return String(va).localeCompare(String(vb), 'vi') * sortCfg.dir;
+      }
+      if (va !== vb) return (va - vb) * sortCfg.dir;
+      return (b.totalCall || 0) - (a.totalCall || 0);
+    });
+    return list;
+  }
+
+  function computeOnlineEffAgg(rows, regionRows, regionFilter) {
+    const regList = (regionRows || []).filter(r => regionFilter === 'all' || r.region === regionFilter);
+    const avgOf = (arr, fn) => arr.length ? arr.reduce((s, x) => s + fn(x), 0) / arr.length : 0;
+    const totalStaff = rows.length;
+    const achievedCount = rows.filter(r => r.isAchieved).length;
+    const totalWorkDays = rows.reduce((s, r) => s + (r.workDays || 0), 0);
+
+    // Nếu lọc trạng thái hoặc search làm thu hẹp danh sách so với tổng nhân sự miền, tính TB trên danh sách đang lọc;
+    // ngược lại ưu tiên số liệu trung bình chính thức theo miền nếu đủ nhóm
+    const avgCall = totalStaff ? avgOf(rows, r => r.totalCall) : avgOf(regList, r => r.totalCall);
+    const avgSuccess = totalStaff ? avgOf(rows, r => r.successCall) : avgOf(regList, r => r.successCall);
+    const avgSuccessRate = totalStaff ? avgOf(rows, r => r.successRate) : avgOf(regList, r => r.successRate);
+    const avgTalkSec = totalStaff ? avgOf(rows, r => r.talktimeSec) : avgOf(regList, r => r.talktimeSec);
+    const avgKpiSec = totalStaff ? avgOf(rows, r => r.kpiSec) : avgOf(regList, r => r.kpiSec);
+    const avgTtPerCallSec = totalStaff ? avgOf(rows, r => r.ttPerCallSec) : avgOf(regList, r => r.ttPerCallSec);
+
+    const mnRow = (regionRows || []).find(r => r.region === 'Miền Nam') || null;
+    const mbRow = (regionRows || []).find(r => r.region === 'Miền Bắc') || null;
+
+    return {
+      totalStaff,
+      achievedCount,
+      totalWorkDays,
+      avgCall,
+      avgSuccess,
+      avgSuccessRate,
+      avgTalkSec,
+      avgKpiSec,
+      avgTtPerCallSec,
+      mnRow,
+      mbRow
+    };
+  }
+
+  function buildTab2OnlineEffHtml() {
+    const months = NUI_ONLINE_EFF_STATE.months || [];
+    if (!months.length) {
+      if (NUI_ONLINE_EFF_STATE.loading || !NUI_ONLINE_EFF_STATE.loaded) {
+        return loadingCard('Đang tải Năng suất Call & Talktime Online (T10 & T11) qua Google Service Account…');
+      }
+      return missingDataCard(
+        'Năng suất Call & Talktime Online (Report ONLINE T10 & T11)',
+        NUI_ONLINE_EFF_STATE.error || 'Chưa đọc được dữ liệu từ sheet Report ONLINE.',
+        'Kiểm tra quyền Service Account vào 2 spreadsheet Report ONLINE (T10 & T11).'
+      );
+    }
+
+    const curMonth = getOnlineEffMonthObj(NUI_STATE.tab2OnlineEffMonth);
+    const prevMonth = months.find(m => m.monthNum < curMonth.monthNum) || null;
+    const regFilter = NUI_STATE.tab2OnlineEffRegion || 'all';
+    const rows = getOnlineEffFilteredRows(curMonth);
+    const agg = computeOnlineEffAgg(rows, curMonth.regionRows, regFilter);
+
+    let prevAgg = null;
+    if (prevMonth) {
+      const prevRows = (prevMonth.staffRows || []).filter(r => regFilter === 'all' || r.region === regFilter);
+      prevAgg = computeOnlineEffAgg(prevRows, prevMonth.regionRows, regFilter);
+    }
+
+    const fmtDelta = (cur, prev, unit = '', decimals = 1) => {
+      if (!prevAgg || prev == null || isNaN(prev)) return '';
+      const diff = cur - prev;
+      const sign = diff > 0 ? '+' : '';
+      const col = diff >= 0 ? 'var(--nui-ok)' : 'var(--nui-bad)';
+      return ` · <span style="color:${col};font-weight:700">${sign}${nf(diff, decimals)}${unit} vs T${prevMonth.monthNum}</span>`;
+    };
+
+    const srcBadge = NUI_ONLINE_EFF_STATE.source === 'live'
+      ? `<span class="nui-chip ok">⚡ Live Google Sheets (${esc(NUI_ONLINE_EFF_STATE.timeStr)})</span>`
+      : `<span class="nui-chip info">💾 Bộ nhớ đệm (${esc(NUI_ONLINE_EFF_STATE.loading ? 'Đang đồng bộ…' : NUI_ONLINE_EFF_STATE.timeStr)})</span>`;
+
+    const sortCfg = NUI_STATE.tab2OnlineEffSort || { k: 'totalCall', dir: -1 };
+    const sortArrow = k => sortCfg.k === k ? (sortCfg.dir > 0 ? ' ▲' : ' ▼') : '';
+
+    const monthOpts = months.map(m =>
+      `<option value="${m.monthNum}" ${m.monthNum === curMonth.monthNum ? 'selected' : ''}>Tháng ${m.monthNum} (${m.staffRows.length} SC)</option>`
+    ).join('');
+
+    const hourCols = curMonth.hourCols || [];
+    const shownRegionRows = (curMonth.regionRows || []).filter(r => regFilter === 'all' || r.region === regFilter);
+    const mnCallTxt = agg.mnRow ? n0(agg.mnRow.totalCall) : '–';
+    const mbCallTxt = agg.mbRow ? n0(agg.mbRow.totalCall) : '–';
+    const mnRateTxt = agg.mnRow ? `${nf(agg.mnRow.successRate, 1)}%` : '–';
+    const mbRateTxt = agg.mbRow ? `${nf(agg.mbRow.successRate, 1)}%` : '–';
+
+    const staffChartHeight = Math.max(310, rows.length * 28 + 64);
+
+    const renderHourlyCell = val => {
+      if (!val || val <= 0) return '<td style="text-align:center;color:var(--nui-mut);opacity:0.45">0.0</td>';
+      if (val >= 12) return `<td style="text-align:center;color:var(--nui-ok);font-weight:700;background:rgba(16,185,129,0.09)">${nf(val, 1)}</td>`;
+      if (val >= 8) return `<td style="text-align:center;font-weight:600">${nf(val, 1)}</td>`;
+      return `<td style="text-align:center;color:var(--nui-tx)">${nf(val, 1)}</td>`;
+    };
+
+    return `
+      <div class="nui-card" style="background:var(--nui-surface-2)">
+        <div class="nui-card-head">
+          <div>
+            <h4 class="nui-card-title">📞 Năng Suất Call &amp; Talktime Online (${esc(curMonth.title)})</h4>
+            <div class="nui-card-sub">Nguồn: Sheet <b>Report ONLINE</b> (T10 &amp; T11) · Phân bổ theo khung giờ 7h–20h, Tỷ lệ kết nối &amp; KPI Talktime</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${srcBadge}
+            <button type="button" class="nui-btn-sm" onclick="nuiExportOnlineEffCsv()">⬇ Xuất CSV</button>
+          </div>
+        </div>
+
+        ${NUI_ONLINE_EFF_STATE.error ? `<div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;background:rgba(245,158,11,0.12);color:var(--nui-warn);font-size:12px">⚠️ Một phần dữ liệu gặp lỗi: ${esc(NUI_ONLINE_EFF_STATE.error)}</div>` : ''}
+
+        <div class="nui-filter-row" style="margin-bottom:12px">
+          <label>Tháng: <select onchange="nuiSetOnlineEffFilter('month', this.value)">${monthOpts}</select></label>
+          <label>Khu vực: <select onchange="nuiSetOnlineEffFilter('region', this.value)">
+            <option value="all" ${regFilter === 'all' ? 'selected' : ''}>Tất cả miền</option>
+            <option value="Miền Nam" ${regFilter === 'Miền Nam' ? 'selected' : ''}>Miền Nam</option>
+            <option value="Miền Bắc" ${regFilter === 'Miền Bắc' ? 'selected' : ''}>Miền Bắc</option>
+          </select></label>
+          <label>KPI Talktime: <select onchange="nuiSetOnlineEffFilter('status', this.value)">
+            <option value="all" ${NUI_STATE.tab2OnlineEffStatus === 'all' ? 'selected' : ''}>Tất cả</option>
+            <option value="pass" ${NUI_STATE.tab2OnlineEffStatus === 'pass' ? 'selected' : ''}>✅ Đạt KPI</option>
+            <option value="fail" ${NUI_STATE.tab2OnlineEffStatus === 'fail' ? 'selected' : ''}>⚠️ Không đạt</option>
+          </select></label>
+          <input id="nuiInp_tab2OnlineEff" type="text" placeholder="🔍 Tìm nhân sự, mã SC..." value="${esc(NUI_STATE.tab2OnlineEffQuery)}" oninput="nuiSetOnlineEffFilter('query', this.value)" style="width:210px;font-size:12px;padding:5px 9px">
+        </div>
+
+        <div class="nui-kpi-grid" style="margin-bottom:12px">
+          ${kpiCard(
+            `📞 Tổng Call TB / Ngày (T${curMonth.monthNum})`,
+            `${nf(agg.avgCall, 1)} call`,
+            `MN: <b>${mnCallTxt}</b> · MB: <b>${mbCallTxt}</b>${fmtDelta(agg.avgCall, prevAgg ? prevAgg.avgCall : null, ' call', 1)}`,
+            '#38bdf8'
+          )}
+          ${kpiCard(
+            '✅ Kết Nối Thành Công TB',
+            `${nf(agg.avgSuccessRate, 1)}%`,
+            `TB <b>${nf(agg.avgSuccess, 1)}</b> call/ngày · MN: <b>${mnRateTxt}</b> · MB: <b>${mbRateTxt}</b>${fmtDelta(agg.avgSuccessRate, prevAgg ? prevAgg.avgSuccessRate : null, '%', 1)}`,
+            '#10b981',
+            'color:var(--nui-ok)'
+          )}
+          ${kpiCard(
+            '⏱️ Talktime TB / Ngày',
+            formatSecToHms(agg.avgTalkSec),
+            `KPI TB: <b>${formatSecToHms(agg.avgKpiSec)}</b> · Đạt KPI: <b>${agg.achievedCount}/${agg.totalStaff} SC</b>`,
+            '#8b5cf6'
+          )}
+          ${kpiCard(
+            '🎙️ Talktime / Call TB',
+            formatSecToHms(agg.avgTtPerCallSec),
+            `Tổng ngày công nhóm: <b>${nf(agg.totalWorkDays, 1)}</b> công (${agg.totalStaff} SC)`,
+            '#f59e0b'
+          )}
+        </div>
+
+        <div class="nui-grid-2" style="margin-bottom:12px">
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">🕒 Năng Suất Call Theo Khung Giờ (7h–20h)</h4>
+                <div class="nui-card-sub">${regFilter === 'all' ? `So sánh Miền Nam vs Miền Bắc (T${curMonth.monthNum})${prevMonth ? ` · Nét đứt: TB T${prevMonth.monthNum}` : ''}` : `So sánh ${esc(regFilter)} giữa các tháng`}</div>
+              </div>
+            </div>
+            <div class="nui-chart-wrap" style="height:320px"><canvas id="nuiChartOnlineEffHourly"></canvas></div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">👥 Tổng Call &amp; Kết Nối Thành Công Theo Nhân Sự</h4>
+                <div class="nui-card-sub">Tháng ${curMonth.monthNum} · ${rows.length} nhân sự phù hợp bộ lọc</div>
+              </div>
+            </div>
+            <div class="nui-chart-wrap" style="height:${staffChartHeight}px"><canvas id="nuiChartOnlineEffStaff"></canvas></div>
+          </div>
+        </div>
+
+        <div class="nui-card" style="background:var(--nui-surface)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Bảng Chi Tiết Theo Khung Giờ &amp; KPI Talktime (T${curMonth.monthNum})</h4>
+              <div class="nui-card-sub">Bấm vào tiêu đề cột để sắp xếp · Hàng cuối hiển thị trung bình Miền Nam &amp; Miền Bắc từ Google Sheet</div>
+            </div>
+          </div>
+          <div class="nui-table-wrap nui-table-full">
+            <table class="nui-table" style="font-size:11.5px">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="l" style="cursor:pointer" onclick="nuiSortTab2OnlineEff('shortName')">Nhân sự${sortArrow('shortName')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('workDays')">Công${sortArrow('workDays')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('level')">Lv${sortArrow('level')}</th>
+                  ${hourCols.map((lbl, hi) => `<th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('h_${hi}')">${esc(lbl)}${sortArrow('h_' + hi)}</th>`).join('')}
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('totalCall')">Tổng call${sortArrow('totalCall')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('successCall')">Kết nối${sortArrow('successCall')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('successRate')">Tỉ lệ KN${sortArrow('successRate')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('kpiSec')">KPI${sortArrow('kpiSec')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('talktimeSec')">Talktime${sortArrow('talktimeSec')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('achieved')">Thực đạt${sortArrow('achieved')}</th>
+                  <th style="cursor:pointer" onclick="nuiSortTab2OnlineEff('ttPerCallSec')">TT/call${sortArrow('ttPerCallSec')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.map((r, i) => {
+                  const regTag = r.region === 'Miền Nam'
+                    ? '<span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(16,185,129,0.14);color:var(--nui-ok);margin-left:4px">MN</span>'
+                    : (r.region === 'Miền Bắc' ? '<span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(56,189,248,0.14);color:var(--nui-accent);margin-left:4px">MB</span>' : '');
+                  const rateCls = r.successRate >= 75 ? 'var(--nui-ok)' : (r.successRate >= 45 ? 'var(--nui-accent)' : 'var(--nui-bad)');
+                  return `<tr>
+                    <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                    <td class="l" style="font-weight:700;white-space:nowrap" title="${esc(r.rawName)}${r.altName ? ' | ' + esc(r.altName) : ''}">${esc(r.shortName)}${r.code ? ` <span style="color:var(--nui-mut);font-weight:500">(${esc(r.code)})</span>` : ''}${regTag}</td>
+                    <td style="text-align:center">${nf(r.workDays, 1)}</td>
+                    <td style="text-align:center;color:var(--nui-mut)">${r.level ? n0(r.level) : '–'}</td>
+                    ${r.hourly.map(renderHourlyCell).join('')}
+                    <td style="text-align:center;font-weight:800;color:var(--nui-tx-strong)">${n0(r.totalCall)}</td>
+                    <td style="text-align:center;font-weight:700;color:var(--nui-ok)">${n0(r.successCall)}</td>
+                    <td style="text-align:center;font-weight:700;color:${rateCls}">${nf(r.successRate, 2)}%</td>
+                    <td style="text-align:center;color:var(--nui-mut)">${esc(r.kpiStr || '–')}</td>
+                    <td style="text-align:center;font-weight:700;color:#8b5cf6">${esc(r.talktimeStr || '–')}</td>
+                    <td style="text-align:center">${r.isAchieved ? '<span class="nui-chip ok">Đạt</span>' : '<span class="nui-chip bad">Không đạt</span>'}</td>
+                    <td style="text-align:center;font-weight:600">${esc(r.ttPerCallStr || '–')}</td>
+                  </tr>`;
+                }).join('') || `<tr><td colspan="${11 + hourCols.length}" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có nhân sự phù hợp bộ lọc</td></tr>`}
+              </tbody>
+              ${shownRegionRows.length ? `<tfoot>${shownRegionRows.map(rr => `<tr>
+                <td style="text-align:center">∑</td>
+                <td class="l" style="font-weight:800">${esc(rr.rawName)}</td>
+                <td style="text-align:center">–</td>
+                <td style="text-align:center">–</td>
+                ${rr.hourly.map(v => `<td style="text-align:center;font-weight:700">${nf(v, 1)}</td>`).join('')}
+                <td style="text-align:center;font-weight:800">${n0(rr.totalCall)}</td>
+                <td style="text-align:center;font-weight:800;color:var(--nui-ok)">${n0(rr.successCall)}</td>
+                <td style="text-align:center;font-weight:800">${nf(rr.successRate, 2)}%</td>
+                <td style="text-align:center">${esc(rr.kpiStr || '–')}</td>
+                <td style="text-align:center;font-weight:800;color:#8b5cf6">${esc(rr.talktimeStr || '–')}</td>
+                <td style="text-align:center">${rr.isAchieved ? '<span class="nui-chip ok">Đạt</span>' : '<span class="nui-chip bad">Không đạt</span>'}</td>
+                <td style="text-align:center;font-weight:700">${esc(rr.ttPerCallStr || '–')}</td>
+              </tr>`).join('')}</tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function drawTab2OnlineEffCharts() {
+    const months = NUI_ONLINE_EFF_STATE.months || [];
+    if (!months.length) {
+      destroyNuiChart('nuiChartOnlineEffHourly');
+      destroyNuiChart('nuiChartOnlineEffStaff');
+      return;
+    }
+
+    const curMonth = getOnlineEffMonthObj(NUI_STATE.tab2OnlineEffMonth);
+    const otherMonth = months.find(m => m.monthNum !== curMonth.monthNum) || null;
+    const regFilter = NUI_STATE.tab2OnlineEffRegion || 'all';
+    const hourLabels = curMonth.hourCols || [];
+
+    const avgHourlyOf = (list) => hourLabels.map((_, hi) => {
+      if (!list.length) return 0;
+      const sum = list.reduce((s, r) => s + ((r.hourly && r.hourly[hi]) || 0), 0);
+      return +(sum / list.length).toFixed(1);
+    });
+
+    const hourlyDatasets = [];
+    if (regFilter === 'all') {
+      const mnReg = (curMonth.regionRows || []).find(r => r.region === 'Miền Nam');
+      const mbReg = (curMonth.regionRows || []).find(r => r.region === 'Miền Bắc');
+      if (mnReg) {
+        hourlyDatasets.push({
+          label: `Miền Nam (T${curMonth.monthNum})`,
+          data: mnReg.hourly.map(v => +Number(v || 0).toFixed(1)),
+          borderColor: '#10b981',
+          backgroundColor: 'rgba(16, 185, 129, 0.14)',
+          tension: 0.3,
+          borderWidth: 2.5
+        });
+      }
+      if (mbReg) {
+        hourlyDatasets.push({
+          label: `Miền Bắc (T${curMonth.monthNum})`,
+          data: mbReg.hourly.map(v => +Number(v || 0).toFixed(1)),
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56, 189, 248, 0.14)',
+          tension: 0.3,
+          borderWidth: 2.5
+        });
+      }
+      if (otherMonth) {
+        hourlyDatasets.push({
+          label: `TB Toàn team (T${otherMonth.monthNum})`,
+          data: avgHourlyOf(otherMonth.staffRows || []),
+          borderColor: '#94a3b8',
+          borderDash: [5, 5],
+          tension: 0.3,
+          borderWidth: 2,
+          pointRadius: 2.5
+        });
+      }
+    } else {
+      const curReg = (curMonth.regionRows || []).find(r => r.region === regFilter);
+      if (curReg) {
+        hourlyDatasets.push({
+          label: `${regFilter} (T${curMonth.monthNum})`,
+          data: curReg.hourly.map(v => +Number(v || 0).toFixed(1)),
+          borderColor: regFilter === 'Miền Nam' ? '#10b981' : '#38bdf8',
+          backgroundColor: regFilter === 'Miền Nam' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(56, 189, 248, 0.14)',
+          tension: 0.3,
+          borderWidth: 2.5
+        });
+      }
+      if (otherMonth) {
+        const othReg = (otherMonth.regionRows || []).find(r => r.region === regFilter);
+        if (othReg) {
+          hourlyDatasets.push({
+            label: `${regFilter} (T${otherMonth.monthNum})`,
+            data: othReg.hourly.map(v => +Number(v || 0).toFixed(1)),
+            borderColor: '#f59e0b',
+            borderDash: [5, 5],
+            tension: 0.3,
+            borderWidth: 2
+          });
+        }
+      }
+    }
+
+    if (hourlyDatasets.length) {
+      makeNuiChart('nuiChartOnlineEffHourly', {
+        type: 'line',
+        data: { labels: hourLabels, datasets: hourlyDatasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'top' } },
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+    } else {
+      destroyNuiChart('nuiChartOnlineEffHourly');
+    }
+
+    const filteredStaff = getOnlineEffFilteredRows(curMonth);
+    if (!filteredStaff.length) {
+      destroyNuiChart('nuiChartOnlineEffStaff');
+      return;
+    }
+
+    makeNuiChart('nuiChartOnlineEffStaff', {
+      type: 'bar',
+      data: {
+        labels: filteredStaff.map(r => r.code ? `${r.shortName} (${r.code})` : r.shortName),
+        datasets: [
+          {
+            label: 'Tổng call',
+            data: filteredStaff.map(r => Math.round(r.totalCall)),
+            backgroundColor: '#38bdf8',
+            borderRadius: 5
+          },
+          {
+            label: 'Kết nối thành công',
+            data: filteredStaff.map(r => Math.round(r.successCall)),
+            backgroundColor: '#10b981',
+            borderRadius: 5
+          }
+        ]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: 'top' } },
+        scales: { x: { beginAtZero: true } }
+      }
+    });
+  }
+
+  window.nuiSetOnlineEffFilter = function (key, val) {
+    if (key === 'month') NUI_STATE.tab2OnlineEffMonth = parseInt(val, 10) || 11;
+    else if (key === 'region') NUI_STATE.tab2OnlineEffRegion = val || 'all';
+    else if (key === 'status') NUI_STATE.tab2OnlineEffStatus = val || 'all';
+    else if (key === 'query') NUI_STATE.tab2OnlineEffQuery = val || '';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiSortTab2OnlineEff = function (k) {
+    const cur = NUI_STATE.tab2OnlineEffSort || { k: 'totalCall', dir: -1 };
+    if (cur.k === k) cur.dir = -cur.dir;
+    else {
+      cur.k = k;
+      cur.dir = (k === 'shortName' || k === 'region') ? 1 : -1;
+    }
+    NUI_STATE.tab2OnlineEffSort = cur;
+    renderActiveNewUiTab();
+  };
+
+  window.nuiExportOnlineEffCsv = function () {
+    const curMonth = getOnlineEffMonthObj(NUI_STATE.tab2OnlineEffMonth);
+    if (!curMonth) return;
+    const rows = getOnlineEffFilteredRows(curMonth);
+    const regFilter = NUI_STATE.tab2OnlineEffRegion || 'all';
+    const regRows = (curMonth.regionRows || []).filter(r => regFilter === 'all' || r.region === regFilter);
+    const head = ['Khu vực', 'Nhân sự', 'Ngày công', 'Level', ...(curMonth.hourCols || []), 'Tổng call', 'SL call kết nối', 'Tỉ lệ kết nối (%)', 'KPI', 'Talktime', 'Thực đạt', 'Talktime/call'];
+    const mapRow = (r, reg) => [
+      reg, r.rawName, r.workDays || '', r.level || '',
+      ...r.hourly.map(v => v.toFixed(1)),
+      r.totalCall, r.successCall, r.successRate.toFixed(2) + '%',
+      r.kpiStr, r.talktimeStr, r.achievedStr, r.ttPerCallStr
+    ];
+    const lines = [head]
+      .concat(rows.map(r => mapRow(r, r.region)))
+      .concat(regRows.map(rr => mapRow(rr, rr.region + ' (TB)')));
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `nang_suat_online_T${curMonth.monthNum}.csv`;
+    a.click();
+  };
+
   function drawTab2OnlineCharts() {
+    drawTab2OnlineEffCharts();
     const recs = getTienOnlineFilteredRecords();
     const st = computeTienOnlineStats(recs);
     const ratedStaff = st.staffList.filter(s => s.avgRating != null);
@@ -2802,6 +3536,24 @@
   function buildTab2OnlineBlock() {
     const talkBlocks = (NUI_GS_STATE.kpiAddonBlocks || []).filter(b => b.channel === 'online' && b.headers && b.headers.some(h => h.toLowerCase().includes('talktime')));
     const latestTalkBlock = talkBlocks.length ? talkBlocks[talkBlocks.length - 1] : null;
+    const latestOnlineEff = (NUI_ONLINE_EFF_STATE.months || [])[0] || null;
+    const latestEffAgg = latestOnlineEff
+      ? computeOnlineEffAgg(latestOnlineEff.staffRows || [], latestOnlineEff.regionRows || [], 'all')
+      : null;
+    const onlineCallCardHtml = latestOnlineEff && latestEffAgg
+      ? kpiCard(
+          `📞 Năng suất Call TB (T${latestOnlineEff.monthNum})`,
+          `${nf(latestEffAgg.avgCall, 1)} call/ngày`,
+          `MN: <b>${latestEffAgg.mnRow ? n0(latestEffAgg.mnRow.totalCall) : '–'}</b> · MB: <b>${latestEffAgg.mbRow ? n0(latestEffAgg.mbRow.totalCall) : '–'}</b> · KN: <b>${nf(latestEffAgg.avgSuccessRate, 1)}%</b>`,
+          '#38bdf8'
+        )
+      : kpiCard(
+          '📞 Năng suất Call TB',
+          NUI_ONLINE_EFF_STATE.loading ? 'Đang tải…' : 'Chưa có dữ liệu',
+          'Đọc từ sheet Report ONLINE (T10 & T11)',
+          '#f59e0b',
+          'font-size:17px;color:var(--nui-warn)'
+        );
     const tienAllStats = computeTienOnlineStats(NUI_TIEN_ONLINE_STATE.records || []);
     const tienCardHtml = NUI_TIEN_ONLINE_STATE.records.length
       ? kpiCard(
@@ -2829,7 +3581,7 @@
       talkSummaryHtml = `
         <div class="nui-kpi-grid">
           ${kpiCard(`⏱️ Talktime TB Toàn Quốc (T${latestTalkBlock.monthNum})`, tot && talkIdx >= 0 ? esc(tot[talkIdx]) : '–', `Miền Nam: <b>${mn && talkIdx >= 0 ? esc(mn[talkIdx]) : '–'}</b> · Miền Bắc: <b>${mb && talkIdx >= 0 ? esc(mb[talkIdx]) : '–'}</b>`, '#8b5cf6')}
-          ${kpiCard('📞 Năng suất Call TB', 'Chưa có sheet trong file', 'Sheet "KPI online" chưa có trong spreadsheet chính', '#f59e0b', 'font-size:17px;color:var(--nui-warn)')}
+          ${onlineCallCardHtml}
           ${kpiCard('⏳ Thời gian trả lời TB', 'Chưa có số liệu', 'Chưa có cột/sheet thời gian trả lời TB', '#f43f5e', 'font-size:17px;color:var(--nui-bad)')}
           ${tienCardHtml}
         </div>
@@ -2866,11 +3618,7 @@
       talkSummaryHtml = loadingCard('Đang tải dữ liệu Talktime từ sheet "KPI /addon"…');
     }
 
-    const callPlaceholder = missingDataCard(
-      'Năng suất call TB (Chi tiết theo giờ & ngày)',
-      'Spreadsheet 1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY hiện chưa có tab "KPI online" chứa năng suất call theo khung giờ & từng ngày.',
-      'Thêm tab "KPI online" vào spreadsheet này để hiển thị trực tiếp qua Google Service Account.'
-    );
+    const onlineEffHtml = buildTab2OnlineEffHtml();
     const answerPlaceholder = missingDataCard(
       'Thời gian trả lời TB',
       'Chưa có tab/cột dữ liệu Thời gian trả lời TB trong spreadsheet.',
@@ -2882,11 +3630,11 @@
       <div class="nui-channel-block online">
         <div class="nui-channel-header">
           <h3 class="nui-channel-title"><span>🌐 ONLINE</span><span class="nui-pill-tag online">Hiệu suất &amp; Chất lượng Online</span></h3>
-          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b> &amp; <b>Chấm call (Tiến)</b> (Google Service Account)</span>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b>, <b>Report ONLINE (T10–T11)</b> &amp; <b>Chấm call (Tiến)</b></span>
         </div>
         <div class="nui-group-label">⚡ Hiệu suất (Online)</div>
         ${talkSummaryHtml}
-        ${callPlaceholder}
+        ${onlineEffHtml}
         ${answerPlaceholder}
         <div class="nui-group-label">🛡️ Chất lượng (Online)</div>
         ${tienHtml}
@@ -4926,6 +5674,7 @@
     loadNewUiGoogleSheets(false);
     loadOfflineEffGoogleSheets(false);
     loadTienOnlineGoogleSheets(false);
+    loadOnlineEffGoogleSheets(false);
     loadDataTonTab2GoogleSheets(false);
     loadMucTieuGoogleSheets(false);
     if (typeof loadTiepTrienKhaiData === 'function') loadTiepTrienKhaiData(false, true);
