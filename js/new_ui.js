@@ -3600,7 +3600,6 @@
         <div class="nui-kpi-grid">
           ${kpiCard(`⏱️ Talktime TB Toàn Quốc (T${latestTalkBlock.monthNum})`, tot && talkIdx >= 0 ? esc(tot[talkIdx]) : '–', `Miền Nam: <b>${mn && talkIdx >= 0 ? esc(mn[talkIdx]) : '–'}</b> · Miền Bắc: <b>${mb && talkIdx >= 0 ? esc(mb[talkIdx]) : '–'}</b>`, '#8b5cf6')}
           ${onlineCallCardHtml}
-          ${kpiCard('⏳ Thời gian trả lời TB', 'Chưa có số liệu', 'Chưa có cột/sheet thời gian trả lời TB', '#f43f5e', 'font-size:17px;color:var(--nui-bad)')}
           ${tienCardHtml}
         </div>
         <div class="nui-card" style="background:var(--nui-surface-2)">
@@ -3637,11 +3636,6 @@
     }
 
     const onlineEffHtml = buildTab2OnlineEffHtml();
-    const answerPlaceholder = missingDataCard(
-      'Thời gian trả lời TB',
-      'Chưa có tab/cột dữ liệu Thời gian trả lời TB trong spreadsheet.',
-      'Bổ sung sheet hoặc cột "Thời gian trả lời TB" vào spreadsheet chính.'
-    );
 
     return `
       <div class="nui-channel-block online">
@@ -3652,7 +3646,6 @@
         <div class="nui-group-label">⚡ Hiệu suất (Online)</div>
         ${talkSummaryHtml}
         ${onlineEffHtml}
-        ${answerPlaceholder}
       </div>
     `;
   }
