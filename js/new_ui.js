@@ -72,10 +72,10 @@
       id: 'hieusuat',
       num: 'Tab 2',
       icon: '⚡',
-      label: 'Hiệu suất & Chất lượng',
+      label: 'Hiệu suất',
       subItems: [
-        { key: 'online', icon: '🌐', label: 'Online (Hiệu suất · CL)' },
-        { key: 'offline', icon: '🏢', label: 'Offline (Hiệu suất · CL)' },
+        { key: 'online', icon: '🌐', label: 'Online (Hiệu suất)' },
+        { key: 'offline', icon: '🏢', label: 'Offline (Hiệu suất)' },
         { key: 'dataton_online', icon: '📦', label: 'Data tồn Online' },
         { key: 'dataton_offline', icon: '📦', label: 'Data tồn Offline' }
       ]
@@ -115,6 +115,20 @@
         { key: 'taiky', icon: '🔄', label: 'Tái ký' },
         { key: 'poslock', icon: '🔒', label: 'Máy POS Lock' }
       ]
+    },
+    {
+      id: 'ks_online',
+      num: 'Tab 7',
+      icon: '🛡️',
+      label: 'Kiểm Soát ATC Online',
+      subItems: []
+    },
+    {
+      id: 'ks_offline',
+      num: 'Tab 8',
+      icon: '🛡️',
+      label: 'Kiểm Soát ATC Offline',
+      subItems: []
     }
   ];
 
@@ -801,14 +815,14 @@
         });
         if (cached && Array.isArray(cached.valueRanges)) {
           applyTienOnlineValueRanges(cached.valueRanges, 'cache', cached.timeStr || '');
-          if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+          if (NUI_STATE.activeTab === 'ks_online' || NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
         }
       } catch (e) {}
     }
 
     if (_nuiTienOnlinePromise) return _nuiTienOnlinePromise;
     NUI_TIEN_ONLINE_STATE.loading = true;
-    if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+    if (NUI_STATE.activeTab === 'ks_online' || NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
 
     _nuiTienOnlinePromise = (async () => {
       try {
@@ -827,11 +841,11 @@
           tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_TIEN_ONLINE);
         } catch (e) {}
 
-        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+        if (NUI_STATE.activeTab === 'ks_online' || NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
       } catch (err) {
         console.error('[Tab 2 Tiến Online QC Error]:', err);
         NUI_TIEN_ONLINE_STATE.error = err.message || 'Lỗi đọc sheet Chấm call của Tiến';
-        if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
+        if (NUI_STATE.activeTab === 'ks_online' || NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
       } finally {
         NUI_TIEN_ONLINE_STATE.loading = false;
         _nuiTienOnlinePromise = null;
@@ -1501,12 +1515,14 @@
     }
     if (tabId === 'hieusuat') {
       if (!NUI_OFFLINE_EFF_STATE.loaded && !NUI_OFFLINE_EFF_STATE.loading) loadOfflineEffGoogleSheets(false);
-      if (!NUI_TIEN_ONLINE_STATE.loaded && !NUI_TIEN_ONLINE_STATE.loading) loadTienOnlineGoogleSheets(false);
       if (!NUI_ONLINE_EFF_STATE.loaded && !NUI_ONLINE_EFF_STATE.loading) loadOnlineEffGoogleSheets(false);
       if (!NUI_DATATON_STATE.loaded && !NUI_DATATON_STATE.loading) loadDataTonTab2GoogleSheets(false);
-      if (typeof loadAtcOffline === 'function' && (!ATC_OFFLINE_STATE || (!ATC_OFFLINE_STATE.nam.length && !ATC_OFFLINE_STATE.bac.length))) {
-        loadAtcOffline(false, true);
-      }
+    }
+    if (tabId === 'ks_online' && !NUI_TIEN_ONLINE_STATE.loaded && !NUI_TIEN_ONLINE_STATE.loading) {
+      loadTienOnlineGoogleSheets(false);
+    }
+    if (tabId === 'ks_offline' && typeof loadAtcOffline === 'function' && (!ATC_OFFLINE_STATE || (!ATC_OFFLINE_STATE.nam.length && !ATC_OFFLINE_STATE.bac.length))) {
+      loadAtcOffline(false, true);
     }
 
     renderActiveNewUiTab();
@@ -1764,6 +1780,8 @@
     else if (t === 'kpi') renderTab3Kpi(body);
     else if (t === 'activemuctieu') renderTab4ActiveMucTieuImpact(body);
     else if (t === 'tieptrienkhai') renderTab6TiepTrienKhai(body);
+    else if (t === 'ks_online') renderTab7KsOnline(body);
+    else if (t === 'ks_offline') renderTab8KsOffline(body);
 
     if (focusId) {
       const nextEl = $(focusId);
@@ -1976,8 +1994,8 @@
     const subBar = `
       <div class="nui-subbar">
         <div class="nui-seg-group">
-          <button type="button" class="nui-seg-btn is-online${ch === 'online' ? ' active' : ''}" onclick="nuiSetTab2Channel('online')">🌐 Online (Hiệu suất &amp; Chất lượng)</button>
-          <button type="button" class="nui-seg-btn is-offline${ch === 'offline' ? ' active' : ''}" onclick="nuiSetTab2Channel('offline')">🏢 Offline (Hiệu suất &amp; Chất lượng)</button>
+          <button type="button" class="nui-seg-btn is-online${ch === 'online' ? ' active' : ''}" onclick="nuiSetTab2Channel('online')">🌐 Online (Hiệu suất)</button>
+          <button type="button" class="nui-seg-btn is-offline${ch === 'offline' ? ' active' : ''}" onclick="nuiSetTab2Channel('offline')">🏢 Offline (Hiệu suất)</button>
           <button type="button" class="nui-seg-btn is-online${ch === 'dataton_online' ? ' active' : ''}" onclick="nuiSetTab2Channel('dataton_online')">📦 Data tồn Online</button>
           <button type="button" class="nui-seg-btn is-offline${ch === 'dataton_offline' ? ' active' : ''}" onclick="nuiSetTab2Channel('dataton_offline')">📦 Data tồn Offline</button>
         </div>
@@ -3470,6 +3488,9 @@
 
   function drawTab2OnlineCharts() {
     drawTab2OnlineEffCharts();
+  }
+
+  function drawTab2TienOnlineChart() {
     const recs = getTienOnlineFilteredRecords();
     const st = computeTienOnlineStats(recs);
     const ratedStaff = st.staffList.filter(s => s.avgRating != null);
@@ -3624,20 +3645,17 @@
       'Chưa có tab/cột dữ liệu Thời gian trả lời TB trong spreadsheet.',
       'Bổ sung sheet hoặc cột "Thời gian trả lời TB" vào spreadsheet chính.'
     );
-    const tienHtml = buildTab2TienOnlineHtml();
 
     return `
       <div class="nui-channel-block online">
         <div class="nui-channel-header">
-          <h3 class="nui-channel-title"><span>🌐 ONLINE</span><span class="nui-pill-tag online">Hiệu suất &amp; Chất lượng Online</span></h3>
-          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b>, <b>Report ONLINE (T10–T11)</b> &amp; <b>Chấm call (Tiến)</b></span>
+          <h3 class="nui-channel-title"><span>🌐 ONLINE</span><span class="nui-pill-tag online">Hiệu suất Online</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b> &amp; <b>Report ONLINE (T10–T11)</b> · Google Service Account</span>
         </div>
         <div class="nui-group-label">⚡ Hiệu suất (Online)</div>
         ${talkSummaryHtml}
         ${onlineEffHtml}
         ${answerPlaceholder}
-        <div class="nui-group-label">🛡️ Chất lượng (Online)</div>
-        ${tienHtml}
       </div>
     `;
   }
@@ -3903,25 +3921,16 @@
       'Chưa có cột quãng đường (km) hoặc tọa độ GPS trong dữ liệu check-in.',
       'Bổ sung cột Quãng đường di chuyển vào sheet dữ liệu nếu muốn theo dõi km/ngày.'
     );
-    const kiemSoatActHtml = buildTab2AtcOfflineHtml();
-    const auditActPlaceholder = missingDataCard(
-      'Audit ACT',
-      'Chưa có tab Audit ACT trong spreadsheet.',
-      'Thêm tab Audit ACT vào file Google Sheet để kết nối trực tiếp qua Service Account.'
-    );
 
     return `
       <div class="nui-channel-block offline">
         <div class="nui-channel-header">
-          <h3 class="nui-channel-title"><span>🏢 OFFLINE</span><span class="nui-pill-tag offline">Hiệu suất &amp; Chất lượng Offline</span></h3>
-          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>Thang 11</b> &amp; <b>Thang 12</b> + Kiểm Soát ACT (Google Service Account)</span>
+          <h3 class="nui-channel-title"><span>🏢 OFFLINE</span><span class="nui-pill-tag offline">Hiệu suất Offline</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>Thang 11</b> &amp; <b>Thang 12</b> (Google Service Account)</span>
         </div>
         <div class="nui-group-label">⚡ Hiệu suất (Offline)</div>
         ${effHtml}
         ${distancePlaceholder}
-        <div class="nui-group-label">🛡️ Chất lượng (Offline)</div>
-        ${kiemSoatActHtml}
-        ${auditActPlaceholder}
       </div>
     `;
   }
@@ -4023,6 +4032,42 @@
             </table>
           </div>
         </div>
+      </div>
+    `;
+  }
+
+  /* ========================================================================
+     TAB 7 & TAB 8: KIỂM SOÁT ATC ONLINE & KIỂM SOÁT ATC OFFLINE
+     ======================================================================== */
+  function renderTab7KsOnline(body) {
+    const tienHtml = buildTab2TienOnlineHtml();
+    body.innerHTML = `
+      <div class="nui-channel-block online">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🛡️ KIỂM SOÁT ATC ONLINE</span><span class="nui-pill-tag online">Chất lượng Call Online</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>Chấm call (Tiến)</b> · Google Service Account</span>
+        </div>
+        ${tienHtml}
+      </div>
+    `;
+    drawTab2TienOnlineChart();
+  }
+
+  function renderTab8KsOffline(body) {
+    const kiemSoatActHtml = buildTab2AtcOfflineHtml();
+    const auditActPlaceholder = missingDataCard(
+      'Audit ACT',
+      'Chưa có tab Audit ACT trong spreadsheet.',
+      'Thêm tab Audit ACT vào file Google Sheet để kết nối trực tiếp qua Service Account.'
+    );
+    body.innerHTML = `
+      <div class="nui-channel-block offline">
+        <div class="nui-channel-header">
+          <h3 class="nui-channel-title"><span>🛡️ KIỂM SOÁT ATC OFFLINE</span><span class="nui-pill-tag offline">Chất lượng ACT Offline</span></h3>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Google Sheet <b>Kiểm Soát ACT</b> (Miền Nam &amp; Miền Bắc)</span>
+        </div>
+        ${kiemSoatActHtml}
+        ${auditActPlaceholder}
       </div>
     `;
   }
