@@ -113,24 +113,28 @@ function _formatAtcMonthLabel(ym) {
 
 /**
  * Ánh xạ cột động theo từng sheet ('Mien Nam' & 'Mien Bac' có bố cục cột khác nhau)
- * Trả về danh sách record thống nhất 7 trường chuẩn:
- *   Retailer id | Tên nhân sự | Thời gian check-in | Đạt | Không đạt | Lý do không đạt | Ngày Kiểm Soát
+ * Trả về danh sách record thống nhất các trường chuẩn:
+ *   Retailer id | Tên nhân sự | Thời gian check-in | Nguồn data | Product | Đạt | Không đạt | Nhóm lỗi | Lý do không đạt | Ngày Kiểm Soát
  */
 function normalizeAtcOfflineSheet(rawRows, regionKey) {
   if (!Array.isArray(rawRows) || rawRows.length < 2) return [];
 
   const header = rawRows[0] || [];
-  // Fallback index theo cấu trúc đã kiểm tra của từng sheet
+  // Fallback index theo cấu trúc mới nhất của từng sheet (đã thêm cột Tháng / Nhóm lỗi)
   const defaults = regionKey === 'nam'
-    ? { retailerId: 0, staffName: 17, checkinTime: 4, dat: 20, khongDat: 21, lyDo: 22, ngayKiemSoat: 23 }
-    : { retailerId: 1, staffName: 2, checkinTime: 3, dat: 4, khongDat: 5, lyDo: 6, ngayKiemSoat: 7 };
+    ? { thang: 0, retailerId: 1, staffName: 18, checkinTime: 5, nguonData: 9, product: 14, dat: 21, khongDat: 22, nhomLoi: 23, lyDo: 24, ngayKiemSoat: 25 }
+    : { thang: -1, retailerId: 1, staffName: 2, checkinTime: 4, nguonData: 6, product: 20, dat: 21, khongDat: 22, nhomLoi: 23, lyDo: 24, ngayKiemSoat: 25 };
 
   const cols = {
+    thang: -1,
     retailerId: -1,
     staffName: -1,
     checkinTime: -1,
+    nguonData: -1,
+    product: -1,
     dat: -1,
     khongDat: -1,
+    nhomLoi: -1,
     lyDo: -1,
     ngayKiemSoat: -1
   };
@@ -138,16 +142,24 @@ function normalizeAtcOfflineSheet(rawRows, regionKey) {
   for (let c = 0; c < header.length; c++) {
     const h = String(header[c] || '').trim().toLowerCase();
     if (!h) continue;
-    if (cols.retailerId < 0 && (h === 'retailer id' || h === 'retailer_id' || h.includes('retailer id'))) {
+    if (cols.thang < 0 && (h === 'tháng' || h === 'thang')) {
+      cols.thang = c;
+    } else if (cols.retailerId < 0 && (h === 'retailer id' || h === 'retailer_id' || h.includes('retailer id'))) {
       cols.retailerId = c;
     } else if (cols.staffName < 0 && (h.includes('tên nhân sự') || h.includes('ten nhan su') || h === 'người xử lý' || h.includes('người xử lý'))) {
       cols.staffName = c;
     } else if (cols.checkinTime < 0 && (h.includes('thời gian check-in') || h.includes('thời gian checkin') || h.includes('checkin'))) {
       cols.checkinTime = c;
+    } else if (cols.nguonData < 0 && (h.includes('nguồn data') || h.includes('nguon data'))) {
+      cols.nguonData = c;
+    } else if (cols.product < 0 && (h === 'product' || h === 'ngành hàng' || h.includes('ngành hàng'))) {
+      cols.product = c;
     } else if (cols.khongDat < 0 && (h === 'không đạt' || h === 'khong dat' || h.includes('không đạt'))) {
       cols.khongDat = c;
     } else if (cols.dat < 0 && (h === 'đạt' || h === 'dat' || (h.includes('đạt') && !h.includes('không') && !h.includes('lý do')))) {
       cols.dat = c;
+    } else if (cols.nhomLoi < 0 && (h === 'nhóm lỗi' || h === 'nhom loi' || h.includes('nhóm lỗi'))) {
+      cols.nhomLoi = c;
     } else if (cols.lyDo < 0 && (h.includes('lý do không đạt') || h.includes('ly do'))) {
       cols.lyDo = c;
     } else if (cols.ngayKiemSoat < 0 && (h.includes('ngày kiểm soát') || h.includes('ngay kiem soat'))) {
@@ -191,19 +203,32 @@ function normalizeAtcOfflineSheet(rawRows, regionKey) {
     if (!retailerId && !staffName) continue;
 
     const checkinTime = String(row[cols.checkinTime] != null ? row[cols.checkinTime] : '').trim();
+    const nguonData = cols.nguonData >= 0 ? String(row[cols.nguonData] != null ? row[cols.nguonData] : '').trim() : '';
+    const product = cols.product >= 0 ? String(row[cols.product] != null ? row[cols.product] : '').trim() : '';
     const dat = _parseAtcBool(row[cols.dat]);
     const khongDat = _parseAtcBool(row[cols.khongDat]);
+    const rawNhomLoi = cols.nhomLoi >= 0 ? String(row[cols.nhomLoi] != null ? row[cols.nhomLoi] : '').trim() : '';
+    const nhomLoi = rawNhomLoi || (khongDat ? 'Chưa phân loại' : (dat ? 'Không lỗi' : ''));
     const lyDo = String(row[cols.lyDo] != null ? row[cols.lyDo] : '').trim();
     const ngayKiemSoat = String(row[cols.ngayKiemSoat] != null ? row[cols.ngayKiemSoat] : '').trim();
+    const thangCol = cols.thang >= 0 ? String(row[cols.thang] != null ? row[cols.thang] : '').trim() : '';
+    let checkinMonth = _extractAtcCheckinMonth(checkinTime, ngayKiemSoat, sheetPreferMMDD);
+    if (!checkinMonth && /^\d{1,2}$/.test(thangCol)) {
+      const mNum = parseInt(thangCol, 10);
+      if (mNum >= 1 && mNum <= 12) checkinMonth = `2026-${String(mNum).padStart(2, '0')}`;
+    }
 
     records.push({
       region: regionKey,
       retailerId,
       staffName: staffName || '(Chưa rõ nhân sự)',
       checkinTime,
-      checkinMonth: _extractAtcCheckinMonth(checkinTime, ngayKiemSoat, sheetPreferMMDD),
+      checkinMonth,
+      nguonData,
+      product,
       dat,
       khongDat,
+      nhomLoi,
       lyDo,
       ngayKiemSoat
     });
@@ -772,10 +797,10 @@ function exportAtcOfflineCsv(regionKey, kind) {
     const records = _sortAtcArray(_getFilteredAtcRecords(regionKey, true), ATC_OFFLINE_UI.detailSort[regionKey]);
     const rows = [
       [`CHI TIẾT KIỂM SOÁT ATC OFFLINE - ${regionTitle} (${monthLabel})`],
-      ['STT', 'Retailer id', 'Tên nhân sự', 'Thời gian check-in', 'Đạt', 'Không đạt', 'Lý do không đạt', 'Ngày Kiểm Soát']
+      ['STT', 'Retailer id', 'Tên nhân sự', 'Nguồn data', 'Ngành hàng/SP', 'Thời gian check-in', 'Đạt', 'Không đạt', 'Nhóm lỗi', 'Lý do không đạt', 'Ngày Kiểm Soát']
     ];
     records.forEach((r, i) => {
-      rows.push([i + 1, r.retailerId, r.staffName, r.checkinTime, r.dat ? 'TRUE' : 'FALSE', r.khongDat ? 'TRUE' : 'FALSE', r.lyDo, r.ngayKiemSoat]);
+      rows.push([i + 1, r.retailerId, r.staffName, r.nguonData || '', r.product || '', r.checkinTime, r.dat ? 'TRUE' : 'FALSE', r.khongDat ? 'TRUE' : 'FALSE', r.nhomLoi || '', r.lyDo, r.ngayKiemSoat]);
     });
     _csvDownload(`KiemSoat_ATC_ChiTiet_${regionLabel}_${dateTag}.csv`, rows);
   }
@@ -806,9 +831,9 @@ function exportAtcOfflineAllCsv() {
     rows.push([]);
 
     rows.push([`=== ${title}: DANH SÁCH CHI TIẾT ===`]);
-    rows.push(['STT', 'Retailer id', 'Tên nhân sự', 'Thời gian check-in', 'Đạt', 'Không đạt', 'Lý do không đạt', 'Ngày Kiểm Soát']);
+    rows.push(['STT', 'Retailer id', 'Tên nhân sự', 'Nguồn data', 'Ngành hàng/SP', 'Thời gian check-in', 'Đạt', 'Không đạt', 'Nhóm lỗi', 'Lý do không đạt', 'Ngày Kiểm Soát']);
     detailRecs.forEach((r, i) => {
-      rows.push([i + 1, r.retailerId, r.staffName, r.checkinTime, r.dat ? 'TRUE' : 'FALSE', r.khongDat ? 'TRUE' : 'FALSE', r.lyDo, r.ngayKiemSoat]);
+      rows.push([i + 1, r.retailerId, r.staffName, r.nguonData || '', r.product || '', r.checkinTime, r.dat ? 'TRUE' : 'FALSE', r.khongDat ? 'TRUE' : 'FALSE', r.nhomLoi || '', r.lyDo, r.ngayKiemSoat]);
     });
     rows.push([]);
   });

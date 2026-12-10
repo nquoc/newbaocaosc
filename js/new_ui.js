@@ -224,7 +224,10 @@
     tab2AtcRegion: 'all',
     tab2AtcMonth: 'all',
     tab2AtcStatus: 'all',
+    tab2AtcErrorGroup: 'all',
+    tab2AtcStaff: 'all',
     tab2AtcQuery: '',
+    tab2AtcShowAll: false,
     tab3Channel: 'online',
     tab3Month: 0,
     tab3OnlineSearch: '',
@@ -2008,6 +2011,7 @@
     else if (ch === 'dataton_online') drawTab2DataTonCharts('online');
     else if (ch === 'dataton_offline') drawTab2DataTonCharts('offline');
     else if (ch === 'ks_online') drawTab2TienOnlineChart();
+    else if (ch === 'ks_offline') drawTab2AtcOfflineChart();
   }
 
   window.nuiSetTab2Channel = function (ch) {
@@ -3928,49 +3932,144 @@
     `;
   }
 
-  function buildTab2AtcOfflineHtml() {
+  function parseAtcCheckinTs(rawStr) {
+    if (!rawStr) return 0;
+    const s = String(rawStr).trim();
+    // YYYY-MM-DD HH:MM:SS
+    let m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (m) {
+      return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
+    }
+    // MM/DD/YYYY HH:MM hoặc DD/MM/YYYY
+    m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[ T](\d{1,2}):(\d{1,2}))?/);
+    if (m) {
+      const a = +m[1], b = +m[2], y = +m[3], hh = +(m[4] || 0), mm = +(m[5] || 0);
+      if (a > 12) return new Date(y, b - 1, a, hh, mm).getTime();
+      return new Date(y, a - 1, b, hh, mm).getTime();
+    }
+    return 0;
+  }
+
+  function formatAtcStaffDisplay(fullName) {
+    const raw = String(fullName || '').trim();
+    if (!raw) return { short: '–', branch: '', full: '' };
+    const parts = raw.split(/\s*-\s*/).map(p => p.trim()).filter(Boolean);
+    const cleaned = parts.filter(p => !/^customer success$/i.test(p));
+    if (cleaned.length >= 3) {
+      const branch = cleaned[cleaned.length - 1];
+      const namePart = cleaned.slice(0, -1).join(' · ');
+      return { short: namePart, branch, full: raw };
+    }
+    if (cleaned.length === 2) {
+      return { short: `${cleaned[0]} · ${cleaned[1]}`, branch: '', full: raw };
+    }
+    return { short: raw, branch: '', full: raw };
+  }
+
+  function atcNhomLoiChip(nhomLoi, r) {
+    const label = String(nhomLoi || '').trim();
+    if (!label) return '<span style="color:var(--nui-mut)">–</span>';
+    if (/^không lỗi$/i.test(label) && !r.khongDat) {
+      return '<span class="nui-chip ok">✓ Không lỗi</span>';
+    }
+    let cls = 'warn';
+    if (/otp|t15|quy trình/i.test(label)) cls = 'bad';
+    else if (/lỗi khác|chưa phân loại/i.test(label)) cls = 'info';
+    return `<span class="nui-chip ${cls}" style="white-space:normal;text-align:left;line-height:1.3">${esc(label)}</span>`;
+  }
+
+  function getAtcOfflineViewData() {
     const namRaw = typeof ATC_OFFLINE_STATE !== 'undefined' ? (ATC_OFFLINE_STATE.nam || []) : [];
     const bacRaw = typeof ATC_OFFLINE_STATE !== 'undefined' ? (ATC_OFFLINE_STATE.bac || []) : [];
-    if (!namRaw.length && !bacRaw.length) {
-      return loadingCard('Đang tải dữ liệu Kiểm Soát ACT Offline qua Google Service Account…');
-    }
 
     const months = new Set();
     [...namRaw, ...bacRaw].forEach(r => { if (r.checkinMonth) months.add(r.checkinMonth); });
     const sortedMonths = Array.from(months).sort((a, b) => b.localeCompare(a));
 
-    const filterFn = list => list.filter(r => {
+    const matchBase = r => {
       if (NUI_STATE.tab2AtcMonth !== 'all' && r.checkinMonth !== NUI_STATE.tab2AtcMonth) return false;
-      if (NUI_STATE.tab2AtcStatus === 'dat' && !r.dat) return false;
-      if (NUI_STATE.tab2AtcStatus === 'khongdat' && !r.khongDat) return false;
-      if (NUI_STATE.tab2AtcStatus === 'pending' && (r.dat || r.khongDat)) return false;
       if (NUI_STATE.tab2AtcQuery) {
-        const hay = `${r.retailerId} ${r.staffName} ${r.lyDo} ${r.checkinTime}`.toLowerCase();
+        const hay = `${r.retailerId} ${r.staffName} ${r.nhomLoi || ''} ${r.lyDo} ${r.nguonData || ''} ${r.product || ''} ${r.checkinTime}`.toLowerCase();
         if (!hay.includes(NUI_STATE.tab2AtcQuery.toLowerCase())) return false;
       }
       return true;
-    });
+    };
 
-    const fNam = filterFn(namRaw);
-    const fBac = filterFn(bacRaw);
-    const combined = [
-      ...(NUI_STATE.tab2AtcRegion === 'bac' ? [] : fNam.map(r => ({ ...r, region: 'Miền Nam' }))),
-      ...(NUI_STATE.tab2AtcRegion === 'nam' ? [] : fBac.map(r => ({ ...r, region: 'Miền Bắc' })))
+    const baseNam = namRaw.filter(matchBase).map(r => ({ ...r, region: 'Miền Nam', regionKey: 'nam' }));
+    const baseBac = bacRaw.filter(matchBase).map(r => ({ ...r, region: 'Miền Bắc', regionKey: 'bac' }));
+    const poolRegionMonth = [
+      ...(NUI_STATE.tab2AtcRegion === 'bac' ? [] : baseNam),
+      ...(NUI_STATE.tab2AtcRegion === 'nam' ? [] : baseBac)
     ];
-    const stats = typeof computeAtcStaffStats === 'function' ? computeAtcStaffStats(combined) : { staffList: [], total: 0, datCount: 0, khongDatCount: 0, pendingCount: 0, datPct: 0 };
-    const staffSorted = [...stats.staffList].sort((a, b) => b.datPct - a.datPct);
+
+    const errMap = new Map();
+    poolRegionMonth.forEach(r => {
+      if (!r.khongDat) return;
+      const g = String(r.nhomLoi || 'Chưa phân loại').trim() || 'Chưa phân loại';
+      errMap.set(g, (errMap.get(g) || 0) + 1);
+    });
+    const errorGroups = Array.from(errMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+
+    const matchStatusAndErr = r => {
+      if (NUI_STATE.tab2AtcStatus === 'dat' && !r.dat) return false;
+      if (NUI_STATE.tab2AtcStatus === 'khongdat' && !r.khongDat) return false;
+      if (NUI_STATE.tab2AtcStatus === 'pending' && (r.dat || r.khongDat)) return false;
+      if (NUI_STATE.tab2AtcErrorGroup !== 'all') {
+        const g = String(r.nhomLoi || '').trim();
+        if (g !== NUI_STATE.tab2AtcErrorGroup) return false;
+      }
+      return true;
+    };
+
+    const fNam = baseNam.filter(matchStatusAndErr);
+    const fBac = baseBac.filter(matchStatusAndErr);
+    const combined = poolRegionMonth.filter(matchStatusAndErr);
+    const detailRecs = (NUI_STATE.tab2AtcStaff === 'all'
+      ? combined
+      : combined.filter(r => r.staffName === NUI_STATE.tab2AtcStaff)
+    ).slice().sort((a, b) => parseAtcCheckinTs(b.checkinTime) - parseAtcCheckinTs(a.checkinTime));
+
+    return { namRaw, bacRaw, sortedMonths, errorGroups, fNam, fBac, combined, detailRecs };
+  }
+
+  function buildTab2AtcOfflineHtml() {
+    const view = getAtcOfflineViewData();
+    if (!view.namRaw.length && !view.bacRaw.length) {
+      return loadingCard('Đang tải dữ liệu Kiểm Soát ACT Offline qua Google Service Account…');
+    }
+
+    const { sortedMonths, errorGroups, fNam, fBac, combined, detailRecs } = view;
+    const stats = typeof computeAtcStaffStats === 'function'
+      ? computeAtcStaffStats(combined)
+      : { staffList: [], total: 0, datCount: 0, khongDatCount: 0, pendingCount: 0, datPct: 0 };
+    const staffSorted = [...stats.staffList].sort((a, b) => b.khongDatCount - a.khongDatCount || a.datPct - b.datPct);
+
     const monthOpts = `<option value="all">Tất cả tháng check-in</option>` +
       sortedMonths.map(ym => `<option value="${esc(ym)}" ${NUI_STATE.tab2AtcMonth === ym ? 'selected' : ''}>${esc(_formatAtcMonthLabel(ym))}</option>`).join('');
+
+    const errOpts = `<option value="all">Tất cả nhóm lỗi</option>` +
+      errorGroups.map(g => `<option value="${esc(g.name)}" ${NUI_STATE.tab2AtcErrorGroup === g.name ? 'selected' : ''}>${esc(g.name)} (${n0(g.count)})</option>`).join('');
+
+    const errTotal = errorGroups.reduce((s, g) => s + g.count, 0);
+    const errPalette = ['#f43f5e', '#f97316', '#f59e0b', '#a855f7', '#0ea5e9', '#ec4899', '#64748b'];
+    const shownDetail = NUI_STATE.tab2AtcShowAll ? detailRecs : detailRecs.slice(0, 60);
+    const hasQuickFilter = NUI_STATE.tab2AtcErrorGroup !== 'all' || NUI_STATE.tab2AtcStaff !== 'all';
 
     return `
       <div class="nui-card" style="background:var(--nui-surface-2)">
         <div class="nui-card-head">
           <div>
             <h4 class="nui-card-title">🛡️ Kiểm soát ACT (Miền Nam &amp; Miền Bắc)</h4>
-            <div class="nui-card-sub">Đọc trực tiếp qua Google Service Account · Tổng hợp Đạt / Không đạt</div>
+            <div class="nui-card-sub">Đọc trực tiếp qua Google Service Account · Đã cập nhật phân loại <b>Nhóm lỗi</b> · Tổng <b>${n0(view.namRaw.length + view.bacRaw.length)}</b> lượt ACT</div>
           </div>
-          <button type="button" class="nui-btn-sm" onclick="exportAtcOfflineAllCsv()">⬇ Xuất CSV Kiểm Soát ACT</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${hasQuickFilter ? `<button type="button" class="nui-btn-sm" onclick="nuiResetAtcQuickFilters()">✕ Bỏ lọc nhanh</button>` : ''}
+            <button type="button" class="nui-btn-sm" onclick="nuiExportAtcOfflineCsv()">⬇ Xuất CSV Kiểm Soát ACT</button>
+          </div>
         </div>
+
         <div class="nui-filter-row" style="margin-bottom:12px">
           <label>Miền: <select onchange="nuiSetAtcFilter('region', this.value)">
             <option value="all" ${NUI_STATE.tab2AtcRegion === 'all' ? 'selected' : ''}>Cả 2 miền</option>
@@ -3980,53 +4079,152 @@
           <label>Tháng: <select onchange="nuiSetAtcFilter('month', this.value)">${monthOpts}</select></label>
           <label>Trạng thái: <select onchange="nuiSetAtcFilter('status', this.value)">
             <option value="all" ${NUI_STATE.tab2AtcStatus === 'all' ? 'selected' : ''}>Tất cả</option>
-            <option value="dat" ${NUI_STATE.tab2AtcStatus === 'dat' ? 'selected' : ''}>Đạt</option>
-            <option value="khongdat" ${NUI_STATE.tab2AtcStatus === 'khongdat' ? 'selected' : ''}>Không đạt</option>
-            <option value="pending" ${NUI_STATE.tab2AtcStatus === 'pending' ? 'selected' : ''}>Chờ KS</option>
+            <option value="dat" ${NUI_STATE.tab2AtcStatus === 'dat' ? 'selected' : ''}>✓ Đạt</option>
+            <option value="khongdat" ${NUI_STATE.tab2AtcStatus === 'khongdat' ? 'selected' : ''}>✕ Không đạt</option>
+            <option value="pending" ${NUI_STATE.tab2AtcStatus === 'pending' ? 'selected' : ''}>⏳ Chờ KS</option>
           </select></label>
-          <input id="nuiInp_tab2Atc" type="text" placeholder="🔍 Retailer ID, nhân sự, lý do..." value="${esc(NUI_STATE.tab2AtcQuery)}" oninput="nuiSetAtcFilter('query', this.value)" style="width:210px;font-size:12px;padding:5px 9px">
+          <label>Nhóm lỗi: <select onchange="nuiSetAtcFilter('errorGroup', this.value)">${errOpts}</select></label>
+          <input id="nuiInp_tab2Atc" type="text" placeholder="🔍 Retailer ID, nhân sự, nhóm lỗi, lý do..." value="${esc(NUI_STATE.tab2AtcQuery)}" oninput="nuiSetAtcFilter('query', this.value)" style="width:240px;font-size:12px;padding:5px 9px">
         </div>
+
         <div class="nui-kpi-grid" style="margin-bottom:12px">
-          ${kpiCard('📋 Tổng lượt ACT', n0(stats.total), `Nam: <b>${n0(fNam.length)}</b> · Bắc: <b>${n0(fBac.length)}</b>`, '#38bdf8')}
+          ${kpiCard('📋 Tổng lượt ACT', n0(stats.total), `Nam: <b>${n0(NUI_STATE.tab2AtcRegion === 'bac' ? 0 : fNam.length)}</b> · Bắc: <b>${n0(NUI_STATE.tab2AtcRegion === 'nam' ? 0 : fBac.length)}</b>`, '#38bdf8')}
           ${kpiCard('✓ Số lượt Đạt', n0(stats.datCount), `Tỷ lệ đạt: <b style="color:var(--nui-ok)">${stats.datPct.toFixed(1)}%</b>`, '#10b981', 'color:var(--nui-ok)')}
-          ${kpiCard('✕ Không đạt', n0(stats.khongDatCount), `Tỷ lệ lỗi: <b style="color:var(--nui-bad)">${stats.total ? ((stats.khongDatCount / stats.total) * 100).toFixed(1) : '0.0'}%</b>`, '#f43f5e', 'color:var(--nui-bad)')}
+          ${kpiCard('✕ Không đạt', n0(stats.khongDatCount), `Tỷ lệ lỗi: <b style="color:var(--nui-bad)">${stats.total ? ((stats.khongDatCount / stats.total) * 100).toFixed(1) : '0.0'}%</b> · <b>${n0(errorGroups.length)}</b> nhóm lỗi`, '#f43f5e', 'color:var(--nui-bad)')}
           ${kpiCard('⏳ Chờ kiểm soát', n0(stats.pendingCount), 'Chưa đánh dấu Đạt / Không đạt', '#f59e0b')}
         </div>
-        <div class="nui-grid-2">
-          <div class="nui-table-wrap" style="max-height:360px">
-            <table class="nui-table">
-              <thead><tr><th>STT</th><th class="l">Nhân sự</th><th>Tổng</th><th>Đạt</th><th>Không đạt</th><th>Chờ</th><th>% Đạt</th></tr></thead>
-              <tbody>${staffSorted.map((s, i) => `<tr>
-                <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
-                <td class="l" style="font-weight:700">${esc(s.staffName)}</td>
-                <td style="text-align:center;font-weight:700">${n0(s.total)}</td>
-                <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(s.datCount)}</td>
-                <td style="text-align:center;color:var(--nui-bad);font-weight:700">${n0(s.khongDatCount)}</td>
-                <td style="text-align:center;color:var(--nui-mut)">${n0(s.pendingCount)}</td>
-                <td style="text-align:center"><span class="nui-chip ${s.datPct >= 80 ? 'ok' : (s.datPct >= 50 ? 'warn' : 'bad')}">${s.datPct.toFixed(1)}%</span></td>
-              </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}</tbody>
-            </table>
+
+        <div class="nui-grid-2" style="margin-bottom:12px">
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">🏷️ Phân tích Nhóm Lỗi Không Đạt (${n0(errTotal)} ca lỗi)</h4>
+                <div class="nui-card-sub">Bấm vào một nhóm lỗi bên dưới để lọc nhân sự &amp; bảng chi tiết</div>
+              </div>
+              ${NUI_STATE.tab2AtcErrorGroup !== 'all' ? `<button type="button" class="nui-btn-sm" onclick="nuiSetAtcFilter('errorGroup', 'all')">✕ Bỏ lọc lỗi</button>` : ''}
+            </div>
+            ${errorGroups.length ? `
+              <div class="nui-chart-wrap" style="height:210px;margin-bottom:10px"><canvas id="nuiChartOfflineNhomLoi"></canvas></div>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                ${errorGroups.map((g, idx) => {
+                  const pct = errTotal ? (g.count * 100 / errTotal) : 0;
+                  const col = errPalette[idx % errPalette.length];
+                  const isSel = NUI_STATE.tab2AtcErrorGroup === g.name;
+                  return `<button type="button" data-err="${esc(g.name)}" onclick="nuiToggleAtcErrorGroup(this.dataset.err)" style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:6px 10px;border-radius:8px;border:1px solid ${isSel ? col : 'var(--nui-border)'};background:${isSel ? 'rgba(244,63,94,0.12)' : 'var(--nui-surface-2)'};color:var(--nui-tx);text-align:left;cursor:pointer">
+                    <span style="display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;font-weight:700">
+                      <span style="width:9px;height:9px;border-radius:99px;background:${col};flex-shrink:0"></span>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.name)}</span>
+                    </span>
+                    <span style="font-size:12px;font-weight:800;white-space:nowrap;color:var(--nui-tx-strong)">${n0(g.count)} <span style="color:var(--nui-mut);font-weight:600">(${pct.toFixed(1)}%)</span></span>
+                  </button>`;
+                }).join('')}
+              </div>
+            ` : '<div class="nui-empty" style="padding:28px">Không có ca lỗi nào trong bộ lọc hiện tại 🎉</div>'}
           </div>
-          <div class="nui-table-wrap" style="max-height:360px">
-            <table class="nui-table">
-              <thead><tr><th>Miền</th><th>Retailer ID</th><th class="l">Nhân sự</th><th>Check-in</th><th>Kết quả</th><th class="l">Lý do không đạt</th><th>Ngày KS</th></tr></thead>
-              <tbody>${combined.slice(0, 120).map(r => {
+
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">👥 Tổng hợp theo Nhân sự (${n0(staffSorted.length)} SC)</h4>
+                <div class="nui-card-sub">Bấm vào một dòng nhân sự để lọc chi tiết bên dưới</div>
+              </div>
+              ${NUI_STATE.tab2AtcStaff !== 'all' ? `<button type="button" class="nui-btn-sm" onclick="nuiSetAtcFilter('staff', 'all')">✕ Bỏ lọc NS</button>` : ''}
+            </div>
+            <div class="nui-table-wrap" style="max-height:390px">
+              <table class="nui-table nui-table-fit">
+                <thead><tr><th>#</th><th class="l">Nhân sự</th><th>Tổng</th><th>Đạt</th><th>Lỗi</th><th>Chờ</th><th>% Đạt</th></tr></thead>
+                <tbody>${staffSorted.map((s, i) => {
+                  const sp = formatAtcStaffDisplay(s.staffName);
+                  const isSel = NUI_STATE.tab2AtcStaff === s.staffName;
+                  return `<tr data-staff="${esc(s.staffName)}" onclick="nuiToggleAtcStaff(this.dataset.staff)" title="${esc(sp.full)}" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
+                    <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                    <td class="l" style="font-weight:700;white-space:normal;line-height:1.3">${esc(sp.short)}${sp.branch ? ` <span style="color:var(--nui-mut);font-weight:500">(${esc(sp.branch)})</span>` : ''}</td>
+                    <td style="text-align:center;font-weight:700">${n0(s.total)}</td>
+                    <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(s.datCount)}</td>
+                    <td style="text-align:center;color:${s.khongDatCount ? 'var(--nui-bad)' : 'var(--nui-mut)'};font-weight:700">${n0(s.khongDatCount)}</td>
+                    <td style="text-align:center;color:var(--nui-mut)">${n0(s.pendingCount)}</td>
+                    <td style="text-align:center"><span class="nui-chip ${s.datPct >= 80 ? 'ok' : (s.datPct >= 50 ? 'warn' : 'bad')}">${s.datPct.toFixed(1)}%</span></td>
+                  </tr>`;
+                }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="nui-card" style="background:var(--nui-surface)">
+          <div class="nui-card-head">
+            <div>
+              <h4 class="nui-card-title">📋 Chi tiết Kiểm soát ACT (${n0(detailRecs.length)} lượt)</h4>
+              <div class="nui-card-sub">Hiển thị ${n0(shownDetail.length)}/${n0(detailRecs.length)} lượt mới nhất theo Check-in${NUI_STATE.tab2AtcStaff !== 'all' ? ` · Đang lọc: <b>${esc(formatAtcStaffDisplay(NUI_STATE.tab2AtcStaff).short)}</b>` : ''}${NUI_STATE.tab2AtcErrorGroup !== 'all' ? ` · Nhóm lỗi: <b>${esc(NUI_STATE.tab2AtcErrorGroup)}</b>` : ''}</div>
+            </div>
+            ${detailRecs.length > 60 ? `<button type="button" class="nui-btn-sm" onclick="nuiToggleAtcShowAll()">${NUI_STATE.tab2AtcShowAll ? 'Thu gọn 60 dòng' : `Xem tất cả (${n0(detailRecs.length)})`}</button>` : ''}
+          </div>
+          <div class="nui-table-wrap" style="max-height:480px">
+            <table class="nui-table nui-table-fit">
+              <thead>
+                <tr>
+                  <th>Miền</th>
+                  <th>Retailer ID</th>
+                  <th class="l">Nhân sự</th>
+                  <th class="l">Nguồn · SP</th>
+                  <th>Check-in</th>
+                  <th>Kết quả</th>
+                  <th class="l">Nhóm lỗi</th>
+                  <th class="l">Lý do không đạt</th>
+                  <th>Ngày KS</th>
+                </tr>
+              </thead>
+              <tbody>${shownDetail.map(r => {
                 const st = r.dat ? '<span class="nui-chip ok">✓ Đạt</span>' : (r.khongDat ? '<span class="nui-chip bad">✕ Không đạt</span>' : '<span class="nui-chip warn">⏳ Chờ KS</span>');
+                const sp = formatAtcStaffDisplay(r.staffName);
+                const metaTag = [r.nguonData, r.product].filter(Boolean).join(' · ');
+                const cleanLyDo = (r.dat && /^không lỗi$/i.test(String(r.lyDo || '').trim())) ? '' : (r.lyDo || '');
                 return `<tr>
                   <td style="text-align:center"><span class="nui-chip info">${esc(r.region)}</span></td>
                   <td style="text-align:center;font-weight:700">${esc(r.retailerId)}</td>
-                  <td class="l" style="font-weight:600">${esc(r.staffName)}</td>
-                  <td style="text-align:center">${esc(r.checkinTime)}</td>
+                  <td class="l" title="${esc(sp.full)}" style="font-weight:600;white-space:normal;min-width:120px;line-height:1.3">${esc(sp.short)}${sp.branch ? ` <span style="color:var(--nui-mut);font-weight:500">(${esc(sp.branch)})</span>` : ''}</td>
+                  <td class="l" style="white-space:normal;min-width:85px;color:var(--nui-mut)">${metaTag ? esc(metaTag) : '–'}</td>
+                  <td style="text-align:center;white-space:nowrap">${esc(r.checkinTime)}</td>
                   <td style="text-align:center">${st}</td>
-                  <td class="l" style="color:var(--nui-mut);white-space:normal;min-width:180px">${esc(r.lyDo || '–')}</td>
-                  <td style="text-align:center">${esc(r.ngayKiemSoat || '–')}</td>
+                  <td class="l" style="min-width:130px">${atcNhomLoiChip(r.nhomLoi, r)}</td>
+                  <td class="l" style="color:var(--nui-mut);white-space:normal;min-width:170px;max-width:300px;line-height:1.4">${esc(cleanLyDo || '–')}</td>
+                  <td style="text-align:center;white-space:nowrap">${esc(r.ngayKiemSoat || '–')}</td>
                 </tr>`;
-              }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}</tbody>
+              }).join('') || '<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu phù hợp bộ lọc</td></tr>'}</tbody>
             </table>
           </div>
         </div>
       </div>
     `;
+  }
+
+  function drawTab2AtcOfflineChart() {
+    const view = getAtcOfflineViewData();
+    const groups = view.errorGroups || [];
+    if (!groups.length) {
+      destroyNuiChart('nuiChartOfflineNhomLoi');
+      return;
+    }
+    const errPalette = ['#f43f5e', '#f97316', '#f59e0b', '#a855f7', '#0ea5e9', '#ec4899', '#64748b'];
+    makeNuiChart('nuiChartOfflineNhomLoi', {
+      type: 'bar',
+      data: {
+        labels: groups.map(g => g.name),
+        datasets: [{
+          label: 'Số ca không đạt',
+          data: groups.map(g => g.count),
+          backgroundColor: groups.map((_, idx) => errPalette[idx % errPalette.length]),
+          borderRadius: 6
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
+      }
+    });
   }
 
   /* ========================================================================
@@ -4128,8 +4326,53 @@
     if (f === 'region') NUI_STATE.tab2AtcRegion = v;
     else if (f === 'month') NUI_STATE.tab2AtcMonth = v;
     else if (f === 'status') NUI_STATE.tab2AtcStatus = v;
+    else if (f === 'errorGroup') NUI_STATE.tab2AtcErrorGroup = v;
+    else if (f === 'staff') NUI_STATE.tab2AtcStaff = v;
     else if (f === 'query') NUI_STATE.tab2AtcQuery = v;
+    NUI_STATE.tab2AtcShowAll = false;
     renderActiveNewUiTab();
+  };
+  window.nuiToggleAtcErrorGroup = function (g) {
+    NUI_STATE.tab2AtcErrorGroup = (NUI_STATE.tab2AtcErrorGroup === g) ? 'all' : g;
+    NUI_STATE.tab2AtcShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleAtcStaff = function (st) {
+    NUI_STATE.tab2AtcStaff = (NUI_STATE.tab2AtcStaff === st) ? 'all' : st;
+    NUI_STATE.tab2AtcShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiResetAtcQuickFilters = function () {
+    NUI_STATE.tab2AtcErrorGroup = 'all';
+    NUI_STATE.tab2AtcStaff = 'all';
+    NUI_STATE.tab2AtcShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleAtcShowAll = function () {
+    NUI_STATE.tab2AtcShowAll = !NUI_STATE.tab2AtcShowAll;
+    renderActiveNewUiTab();
+  };
+  window.nuiExportAtcOfflineCsv = function () {
+    const view = getAtcOfflineViewData();
+    const head = ['STT', 'Miền', 'Retailer ID', 'Nhân sự', 'Nguồn data', 'Product/Ngành hàng', 'Check-in', 'Kết quả', 'Nhóm lỗi', 'Lý do không đạt', 'Ngày Kiểm Soát'];
+    const lines = [head].concat((view.detailRecs || []).map((r, i) => [
+      i + 1,
+      r.region,
+      r.retailerId,
+      r.staffName,
+      r.nguonData || '',
+      r.product || '',
+      r.checkinTime,
+      r.dat ? 'Đạt' : (r.khongDat ? 'Không đạt' : 'Chờ KS'),
+      r.nhomLoi || '',
+      r.lyDo || '',
+      r.ngayKiemSoat || ''
+    ]));
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `kiem_soat_atc_offline_${NUI_STATE.tab2AtcRegion}_${NUI_STATE.tab2AtcMonth || 'all'}.csv`;
+    a.click();
   };
 
   /* ========================================================================
