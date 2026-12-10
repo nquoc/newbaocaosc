@@ -4245,11 +4245,6 @@
 
   function buildTab2KsOfflineBlock() {
     const kiemSoatActHtml = buildTab2AtcOfflineHtml();
-    const auditActPlaceholder = missingDataCard(
-      'Audit ACT',
-      'Chưa có tab Audit ACT trong spreadsheet.',
-      'Thêm tab Audit ACT vào file Google Sheet để kết nối trực tiếp qua Service Account.'
-    );
     return `
       <div class="nui-channel-block offline">
         <div class="nui-channel-header">
@@ -4257,7 +4252,6 @@
           <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Google Sheet <b>Kiểm Soát ACT</b> (Miền Nam &amp; Miền Bắc)</span>
         </div>
         ${kiemSoatActHtml}
-        ${auditActPlaceholder}
       </div>
     `;
   }
