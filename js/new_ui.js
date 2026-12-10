@@ -222,7 +222,7 @@
     tab2UserFiltered: false,
     tab2ExpandedSc: '',
     tab2AtcRegion: 'all',
-    tab2AtcMonth: 'all',
+    tab2AtcMonth: '2026-12',
     tab2AtcStatus: 'all',
     tab2AtcErrorGroup: 'all',
     tab2AtcStaff: 'all',
