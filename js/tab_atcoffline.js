@@ -48,10 +48,19 @@ function _parseAtcBool(val) {
   return s === 'TRUE' || s === '1' || s === 'X' || s === 'CÓ' || s === 'YES' || s === 'ĐẠT';
 }
 
+function _parseAtcKsMonth(ngayKiemSoat) {
+  if (!ngayKiemSoat) return 0;
+  const m = String(ngayKiemSoat).trim().match(/^(\d{1,2})[-/](\d{1,2})(?:[-/]\d{2,4})?/);
+  if (!m) return 0;
+  const mon = parseInt(m[2], 10);
+  return (mon >= 1 && mon <= 12) ? mon : 0;
+}
+
 /**
  * Tách tháng check-in chuẩn YYYY-MM từ chuỗi thời gian check-in
+ * Hỗ trợ cả YYYY-MM-DD, DD/MM/YYYY và MM/DD/YYYY (Google Sheets locale US)
  */
-function _extractAtcCheckinMonth(rawStr) {
+function _extractAtcCheckinMonth(rawStr, ngayKiemSoat = '', sheetPreferMMDD = false) {
   if (!rawStr) return '';
   const s = String(rawStr).trim();
   // YYYY-MM-DD hoặc YYYY/MM/DD
@@ -59,10 +68,33 @@ function _extractAtcCheckinMonth(rawStr) {
   if (m) {
     return `${m[1]}-${m[2].padStart(2, '0')}`;
   }
-  // DD/MM/YYYY hoặc DD-MM-YYYY
+  // DD/MM/YYYY hoặc MM/DD/YYYY
   m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
   if (m) {
-    return `${m[3]}-${m[2].padStart(2, '0')}`;
+    const a = parseInt(m[1], 10);
+    const b = parseInt(m[2], 10);
+    const y = m[3];
+    let month = 0;
+
+    if (a > 12 && b >= 1 && b <= 12) {
+      month = b; // Chắc chắn DD/MM/YYYY
+    } else if (b > 12 && a >= 1 && a <= 12) {
+      month = a; // Chắc chắn MM/DD/YYYY
+    } else if (a >= 1 && a <= 12 && b >= 1 && b <= 12) {
+      const ksMonth = _parseAtcKsMonth(ngayKiemSoat);
+      if (ksMonth && a !== b) {
+        const distA = (ksMonth - a + 12) % 12;
+        const distB = (ksMonth - b + 12) % 12;
+        if (a === ksMonth && b !== ksMonth) month = a;
+        else if (b === ksMonth && a !== ksMonth) month = b;
+        else if (distA <= 1 && distB > 1) month = a;
+        else if (distB <= 1 && distA > 1) month = b;
+        else month = sheetPreferMMDD ? a : b;
+      } else {
+        month = sheetPreferMMDD ? a : b;
+      }
+    }
+    return month ? `${y}-${String(month).padStart(2, '0')}` : '';
   }
   return '';
 }
@@ -127,6 +159,27 @@ function normalizeAtcOfflineSheet(rawRows, regionKey) {
     if (cols[k] < 0) cols[k] = defaults[k];
   });
 
+  // Phát hiện sheet có dùng định dạng MM/DD/YYYY (locale US) hay DD/MM/YYYY
+  let mmddScore = 0;
+  let ddmmScore = 0;
+  for (let r = 1; r < rawRows.length; r++) {
+    const row = rawRows[r];
+    if (!row || !row.length) continue;
+    const ci = String(row[cols.checkinTime] != null ? row[cols.checkinTime] : '').trim();
+    const sm = ci.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (!sm) continue;
+    const a = parseInt(sm[1], 10);
+    const b = parseInt(sm[2], 10);
+    if (b > 12 && a <= 12) mmddScore += 3;
+    else if (a > 12 && b <= 12) ddmmScore += 3;
+    else if (a <= 12 && b <= 12 && a !== b) {
+      const ksMon = _parseAtcKsMonth(row[cols.ngayKiemSoat]);
+      if (ksMon === a && ksMon !== b) mmddScore += 1;
+      else if (ksMon === b && ksMon !== a) ddmmScore += 1;
+    }
+  }
+  const sheetPreferMMDD = mmddScore > ddmmScore;
+
   const records = [];
   for (let r = 1; r < rawRows.length; r++) {
     const row = rawRows[r];
@@ -148,7 +201,7 @@ function normalizeAtcOfflineSheet(rawRows, regionKey) {
       retailerId,
       staffName: staffName || '(Chưa rõ nhân sự)',
       checkinTime,
-      checkinMonth: _extractAtcCheckinMonth(checkinTime),
+      checkinMonth: _extractAtcCheckinMonth(checkinTime, ngayKiemSoat, sheetPreferMMDD),
       dat,
       khongDat,
       lyDo,
