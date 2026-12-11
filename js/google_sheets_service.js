@@ -22,7 +22,7 @@ const SA_RANGES = [
 
 const BOT_API_URL = 'https://script.google.com/macros/s/AKfycbwHmR0xSG4uZrBdyPrv-lypX5qjP1bOC2Ca1_8vY1oRfIAe_LeFnJa7wAWrGzCmPrU/exec?apiKey=my_secret_token_2026';
 
-const CACHE_KEY_TIEPTRIENKHAI = 'tiep_trien_khai_data_v8';
+const CACHE_KEY_TIEPTRIENKHAI = 'tiep_trien_khai_data_v9';
 
 // Bộ nhớ đệm token & cấu hình bot trong phiên (tránh sinh token liên tục)
 let _gSaConfig = null;
@@ -224,16 +224,23 @@ async function fetchTiepTrienKhaiFromGoogleSheets(isRetry = false) {
   }
 
   const primaryJson = await resPrimary.json();
-  let retailValueRange = primaryJson.valueRanges[2]; // Mặc định cột J:P của Các tiệp triển khai
+  let retailValueRange = primaryJson.valueRanges[2]; // Nguồn chính: cột J:P của 'Các tiệp triển khai'
 
+  // Chỉ ghi đè từ sheet Report ngoài nếu sheet Report có tháng mới hơn bảng chính
   if (resRetailReport && resRetailReport.ok) {
     try {
       const retailJson = await resRetailReport.json();
       if (retailJson && Array.isArray(retailJson.values) && retailJson.values.length >= 5) {
-        retailValueRange = {
-          range: `'${SA_RETAIL_SHEET_NAME}'!A1:G40`,
-          values: retailJson.values
+        const getMonthNum = vals => {
+          const m = String((vals && vals[1] && vals[1][0]) || '').match(/(\d+)/);
+          return m ? parseInt(m[1], 10) : 0;
         };
+        if (getMonthNum(retailJson.values) > getMonthNum(retailValueRange && retailValueRange.values)) {
+          retailValueRange = {
+            range: `'${SA_RETAIL_SHEET_NAME}'!A1:G40`,
+            values: retailJson.values
+          };
+        }
       }
     } catch (parseJsonErr) {
       console.warn('Lỗi đọc JSON sheet Report Retail:', parseJsonErr);
@@ -506,7 +513,7 @@ function parseTiepTrienKhaiRetail(rows) {
       tbl2Headers = [r[0] || 'Hình thức trao đổi', r[1] || 'Số lượng GH', r[2] || 'Tỷ lệ tiếp cận (%)'];
     } else if (c0.toLowerCase().includes('tổng')) {
       tbl2Total = [r[0], r[1], r[2]];
-    } else if (c0 && c0 !== 'Tháng 11' && r[1] != null && String(r[1]).trim() !== '') {
+    } else if (c0 && !/^tháng\s*\d+$/i.test(c0) && r[1] != null && String(r[1]).trim() !== '') {
       tbl2Rows.push([r[0], r[1], r[2]]);
     }
 
@@ -528,6 +535,7 @@ function parseTiepTrienKhaiRetail(rows) {
   let tbl3Title = '1. Nguyên nhân khách sử dụng song song hoặc chuyển sang nhà cung cấp khác';
   let tbl3Headers = ['Nhóm nguyên nhân', 'Phân tích thực tế', 'Số gian hàng'];
   const tbl3Rows = [];
+  let tbl3Total = null;
 
   while (idx < rows.length) {
     const r = rows[idx];
@@ -553,7 +561,12 @@ function parseTiepTrienKhaiRetail(rows) {
             break;
           }
           const checkEnd = String(rowData[0] || '').toLowerCase();
-          if (checkEnd.startsWith('2. ') || checkEnd.includes('các vấn đề') || checkEnd.includes('tổng')) {
+          if (checkEnd.includes('tổng')) {
+            tbl3Total = rowData.slice(0, 3);
+            idx++;
+            break;
+          }
+          if (checkEnd.startsWith('2. ') || checkEnd.includes('các vấn đề')) {
             break;
           }
           tbl3Rows.push(rowData.slice(0, 3));
@@ -569,6 +582,7 @@ function parseTiepTrienKhaiRetail(rows) {
   let tbl4Title = '2. Các vấn đề phát sinh lỗi và đề xuất về HDDT';
   let tbl4Headers = ['Nhóm vấn đề', 'Vấn đề khách hàng phản ánh', 'Số gian hàng', 'Đề xuất', 'Ý kiến / Phản hồi KAT'];
   const tbl4Rows = [];
+  let tbl4Total = null;
 
   while (idx < rows.length) {
     const r = rows[idx];
@@ -600,6 +614,11 @@ function parseTiepTrienKhaiRetail(rows) {
             idx++;
             break;
           }
+          if (String(rowData[0] || '').toLowerCase().includes('tổng')) {
+            tbl4Total = [rowData[0] || '', rowData[1] || '', rowData[2] || '', rowData[3] || '', rowData[4] || ''];
+            idx++;
+            break;
+          }
           tbl4Rows.push([
             rowData[0] || '',
             rowData[1] || '',
@@ -625,6 +644,11 @@ function parseTiepTrienKhaiRetail(rows) {
             idx++;
             break;
           }
+          if (String(rowData[0] || '').toLowerCase().includes('tổng')) {
+            tbl4Total = [rowData[0] || '', rowData[1] || '', rowData[2] || '', rowData[3] || '', rowData[4] || ''];
+            idx++;
+            break;
+          }
           tbl4Rows.push([
             rowData[0] || '',
             rowData[1] || '',
@@ -646,8 +670,8 @@ function parseTiepTrienKhaiRetail(rows) {
     tbl1: { headers: tbl1Headers, rows: tbl1Rows, total: tbl1Total },
     tbl2: { headers: tbl2Headers, rows: tbl2Rows, total: tbl2Total },
     tblUsage: { headers: tblUsageHeaders, rows: tblUsageRows, total: tblUsageTotal },
-    tbl3: { title: tbl3Title, headers: tbl3Headers, rows: tbl3Rows },
-    tbl4: { title: tbl4Title, headers: tbl4Headers, rows: tbl4Rows }
+    tbl3: { title: tbl3Title, headers: tbl3Headers, rows: tbl3Rows, total: tbl3Total },
+    tbl4: { title: tbl4Title, headers: tbl4Headers, rows: tbl4Rows, total: tbl4Total }
   };
 }
 
@@ -2215,7 +2239,7 @@ function exportTiepPosLockCsv() {
 
 function exportAllTiepTrienKhaiCsv() {
   const lines = [
-    ['BÁO CÁO TỔNG HỢP CÁC TỆP TRIỂN KHAI (F&B LỚN - BOOKING 3 SAO - RETAIL LỚN HĐĐT - TÁI KÝ - POS LOCK)'],
+    ['BÁO CÁO TỔNG HỢP CÁC TỆP TRIỂN KHAI (F&B LỚN - RETAIL LỚN HĐĐT - TÁI KÝ)'],
     ['Thời gian xuất: ' + new Date().toLocaleString('vi-VN')],
     []
   ];
@@ -2230,22 +2254,9 @@ function exportAllTiepTrienKhaiCsv() {
     lines.push([]);
   }
 
-  const pbook = TIEP_TRIEN_KHAI_STATE.booking;
-  if (pbook) {
-    lines.push(['============================== 8.2: NHÓM BOOKING 3 HOTEL SAO ==============================']);
-    lines.push(pbook.tbl1.headers);
-    pbook.tbl1.rows.forEach((r, i) => lines.push([i + 1, ...r]));
-    if (pbook.tbl1.total) lines.push(['TỔNG CỘNG', ...pbook.tbl1.total.slice(1)]);
-    lines.push([]);
-    lines.push(['Chi Tiết Nhóm Vấn Đề / Lỗi / Hạn Chế']);
-    lines.push(['STT', 'Nhóm Vấn Đề', 'Nội Dung Lỗi / Hạn Chế', 'Số Lượng Ghi Nhận']);
-    pbook.tbl2.rows.forEach((r, i) => lines.push([i + 1, r.group, r.content, r.count]));
-    lines.push([]);
-  }
-
   const pret = TIEP_TRIEN_KHAI_STATE.retail;
   if (pret) {
-    lines.push(['============================== 8.3: NHÓM RETAIL LỚN HDDT ==============================']);
+    lines.push([`============================== 8.2: NHÓM RETAIL LỚN HDDT (${pret.month || ''}) ==============================`]);
     lines.push(pret.tbl1.headers);
     pret.tbl1.rows.forEach((r, i) => lines.push([i + 1, ...r]));
     if (pret.tbl1.total) lines.push(['TỔNG CỘNG', ...pret.tbl1.total.slice(1)]);
@@ -2260,32 +2271,23 @@ function exportAllTiepTrienKhaiCsv() {
     lines.push([]);
     lines.push(['Nguyên Nhân Dùng Song Song / Chuyển NCC Khác']);
     pret.tbl3.rows.forEach((r, i) => lines.push([i + 1, ...r]));
+    if (pret.tbl3.total) lines.push(['TỔNG CỘNG', ...pret.tbl3.total.slice(1)]);
     lines.push([]);
     lines.push(['Vấn Đề Phát Sinh & Đề Xuất HĐĐT']);
     pret.tbl4.rows.forEach((r, i) => lines.push([i + 1, ...r]));
+    if (pret.tbl4.total) lines.push(['TỔNG CỘNG', ...pret.tbl4.total.slice(1)]);
     lines.push([]);
   }
 
   const ptaiky = TIEP_TRIEN_KHAI_STATE.taiky;
   if (ptaiky) {
-    lines.push(['============================== 8.4: NHÓM HỖ TRỢ TÁI KÝ ==============================']);
+    lines.push(['============================== 8.3: NHÓM HỖ TRỢ TÁI KÝ ==============================']);
     lines.push(['STT', 'Tình Trạng Gian Hàng Trước Khi SC Đi', 'Số Lượng GH', 'Hỗ Trợ Thành Công', 'Tỷ Lệ Thành Công']);
     (ptaiky.items || []).forEach((it, i) => lines.push([i + 1, it.name, it.count, it.success != null ? it.success : (it.rawSuccess || ''), it.rate || '']));
     const totCount = ptaiky.totalRow ? ptaiky.totalRow.count : ptaiky.grandTotal;
     const totSuccess = ptaiky.totalRow && ptaiky.totalRow.success != null ? ptaiky.totalRow.success : '';
     const totRate = ptaiky.totalRow && ptaiky.totalRow.rate ? ptaiky.totalRow.rate : '';
     lines.push(['TỔNG CỘNG', '', totCount, totSuccess, totRate]);
-    lines.push([]);
-  }
-
-  const ppos = TIEP_TRIEN_KHAI_STATE.posLock;
-  if (ppos) {
-    lines.push(['============================== 8.5: TỆP GỌI DATA MÁY POS LOCK ==============================']);
-    lines.push(['STT', 'Nhóm Kết Quả Gọi Data POS Lock', 'Số Lượng (SL)', `Tỷ Lệ Trên ${ppos.grandTotal || 31}`]);
-    (ppos.items || []).forEach((it, i) => lines.push([i + 1, it.name, it.count, it.rate || '']));
-    const totCount = ppos.totalRow ? ppos.totalRow.count : ppos.grandTotal;
-    const totRate = ppos.totalRow && ppos.totalRow.rate ? ppos.totalRow.rate : '100%';
-    lines.push(['TỔNG', '', totCount, totRate]);
     lines.push([]);
   }
 

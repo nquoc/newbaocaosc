@@ -112,10 +112,8 @@
       label: 'Các Tệp Triển Khai',
       subItems: [
         { key: 'fnb', icon: '🍔', label: 'F&B lớn / lỗi' },
-        { key: 'booking', icon: '🏨', label: 'Booking (3 sao)' },
         { key: 'retail', icon: '🛒', label: 'Retail lớn (HĐĐT)' },
-        { key: 'taiky', icon: '🔄', label: 'Tái ký' },
-        { key: 'poslock', icon: '🔒', label: 'Máy POS Lock' }
+        { key: 'taiky', icon: '🔄', label: 'Tái ký' }
       ]
     }
   ];
@@ -5594,21 +5592,20 @@
      ======================================================================== */
   function renderTab6TiepTrienKhai(body) {
     const st = typeof TIEP_TRIEN_KHAI_STATE !== 'undefined' ? TIEP_TRIEN_KHAI_STATE : null;
-    if (!st || (!st.fnb && !st.booking && !st.retail && !st.taiky)) {
+    if (!st || (!st.fnb && !st.retail && !st.taiky)) {
       body.innerHTML = loadingCard('Đang tải dữ liệu sheet "Các tiệp triển khai" qua Google Service Account…');
       return;
     }
 
-    const validSecs = ['fnb', 'booking', 'retail', 'taiky', 'poslock'];
+    const validSecs = ['fnb', 'retail', 'taiky'];
     const sec = validSecs.includes(NUI_STATE.tab6Section) ? NUI_STATE.tab6Section : 'fnb';
+    NUI_STATE.tab6Section = sec;
     const subBar = `
       <div class="nui-subbar">
         <div class="nui-seg-group">
           <button type="button" class="nui-seg-btn${sec === 'fnb' ? ' active' : ''}" onclick="nuiSetTab6Section('fnb')">🍔 F&amp;B lớn / lỗi</button>
-          <button type="button" class="nui-seg-btn${sec === 'booking' ? ' active' : ''}" onclick="nuiSetTab6Section('booking')">🏨 Booking (3 sao)</button>
           <button type="button" class="nui-seg-btn${sec === 'retail' ? ' active' : ''}" onclick="nuiSetTab6Section('retail')">🛒 Retail lớn (HĐĐT)</button>
           <button type="button" class="nui-seg-btn${sec === 'taiky' ? ' active' : ''}" onclick="nuiSetTab6Section('taiky')">🔄 Tái ký</button>
-          <button type="button" class="nui-seg-btn${sec === 'poslock' ? ' active' : ''}" onclick="nuiSetTab6Section('poslock')">🔒 POS Lock</button>
         </div>
         <button type="button" class="nui-btn-sm nui-btn-primary" onclick="exportAllTiepTrienKhaiCsv()">⬇ Xuất CSV Tất Cả Tệp</button>
       </div>
@@ -5616,10 +5613,8 @@
 
     let html = '';
     if (sec === 'fnb' && st.fnb) html = buildTab6Fnb(st.fnb);
-    else if (sec === 'booking' && st.booking) html = buildTab6Booking(st.booking);
     else if (sec === 'retail' && st.retail) html = buildTab6Retail(st.retail);
     else if (sec === 'taiky' && st.taiky) html = buildTab6TaiKy(st.taiky);
-    else if (sec === 'poslock' && st.posLock) html = buildTab6PosLock(st.posLock);
 
     body.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">${subBar}${html}</div>`;
   }
@@ -5658,85 +5653,6 @@
               <tr><td style="text-align:center;color:var(--nui-bad)">⚠️</td><td class="l" style="color:var(--nui-bad)">${esc(parsed.errorRateRow?.name || '')}</td><td colspan="2" style="text-align:center;color:var(--nui-bad)">${esc(parsed.errorRateRow?.value || '')}</td></tr>
             </tfoot>
           </table>
-        </div>
-      </div>
-    `;
-  }
-
-  function computeConsecutiveSpans(rows, getKey) {
-    const spans = new Array(rows.length).fill(0);
-    let i = 0;
-    while (i < rows.length) {
-      const key = String(getKey(rows[i]) || '').trim();
-      let j = i + 1;
-      if (key) {
-        while (j < rows.length && String(getKey(rows[j]) || '').trim() === key) j++;
-      }
-      spans[i] = j - i;
-      i = j;
-    }
-    return spans;
-  }
-
-  function buildTab6Booking(parsed) {
-    const t1Tot = parsed.tbl1?.total || [];
-    const t2Rows = parsed.tbl2?.rows || [];
-    const t2Spans = computeConsecutiveSpans(t2Rows, r => r.group);
-    const t3Rows = parsed.tbl3?.rows || [];
-    const t3Spans = computeConsecutiveSpans(t3Rows, r => r.group);
-    return `
-      <div class="nui-card">
-        <div class="nui-card-head">
-          <div>
-            <h3 class="nui-card-title">🏨 Booking (3 sao) — ${esc(parsed.month || '')}</h3>
-            <div class="nui-card-sub">Tổng khách: <b>${esc(t1Tot[1] || '–')}</b> · Khách Impact: <b>${esc(t1Tot[3] || '–')}</b> (${esc(t1Tot[4] || '–')})</div>
-          </div>
-          <button type="button" class="nui-btn-sm" onclick="exportTiepBookingCsv()">⬇ Xuất CSV</button>
-        </div>
-        <div style="display:flex;flex-direction:column;gap:12px">
-          <div class="nui-table-wrap">
-            <table class="nui-table">
-              <thead><tr><th>STT</th><th class="l">Tình Trạng Trao Đổi</th><th>Số Lượng</th><th>% Tiếp Cận TT</th><th>Khách Impact</th><th>% Impact</th></tr></thead>
-              <tbody>
-                ${(parsed.tbl1?.rows || []).map((r, i) => `<tr>
-                  <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
-                  <td class="l" style="font-weight:600">${esc(r[0])}</td>
-                  <td style="text-align:center;font-weight:700">${esc(r[1])}</td>
-                  <td style="text-align:center;color:var(--nui-online)">${esc(r[2])}</td>
-                  <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(r[3])}</td>
-                  <td style="text-align:center;color:var(--nui-ok);font-weight:700">${esc(r[4])}</td>
-                </tr>`).join('')}
-              </tbody>
-              ${parsed.tbl1?.total ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(t1Tot[0])}</td><td style="text-align:center">${esc(t1Tot[1])}</td><td style="text-align:center">${esc(t1Tot[2])}</td><td style="text-align:center">${esc(t1Tot[3])}</td><td style="text-align:center">${esc(t1Tot[4])}</td></tr></tfoot>` : ''}
-            </table>
-          </div>
-          <div class="nui-grid-2">
-            <div class="nui-table-wrap">
-              <table class="nui-table">
-                <thead><tr><th>STT</th><th class="l">Nhóm Vấn Đề</th><th class="l">Nội Dung Lỗi / Hạn Chế</th><th>SL</th></tr></thead>
-                <tbody>
-                  ${t2Rows.map((r, i) => `<tr>
-                    <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
-                    ${t2Spans[i] > 0 ? `<td class="l"${t2Spans[i] > 1 ? ` rowspan="${t2Spans[i]}"` : ''} style="font-weight:700;color:var(--nui-online);white-space:normal;min-width:155px;vertical-align:middle;border-right:1px solid var(--nui-border)">${esc(r.group)}</td>` : ''}
-                    <td class="l" style="white-space:normal;min-width:200px">${esc(r.content)}</td>
-                    <td style="text-align:center;font-weight:700">${esc(r.count)}</td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-            <div class="nui-table-wrap">
-              <table class="nui-table">
-                <thead><tr><th>STT</th><th class="l">${esc(parsed.tbl3?.headers?.[0] || 'Nhóm vấn đề chính')}</th><th class="l">${esc(parsed.tbl3?.headers?.[1] || 'Chi tiết')}</th></tr></thead>
-                <tbody>
-                  ${t3Rows.map((r, i) => `<tr>
-                    <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
-                    ${t3Spans[i] > 0 ? `<td class="l"${t3Spans[i] > 1 ? ` rowspan="${t3Spans[i]}"` : ''} style="font-weight:700;color:var(--nui-offline);white-space:normal;min-width:155px;vertical-align:middle;border-right:1px solid var(--nui-border)">${esc(r.group)}</td>` : ''}
-                    <td class="l" style="white-space:normal;min-width:200px">${esc(r.content)}</td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
       </div>
     `;
@@ -5805,6 +5721,7 @@
                   <td style="text-align:center;font-weight:700">${esc(r[2])}</td>
                 </tr>`).join('')}
               </tbody>
+              ${parsed.tbl3?.total ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(parsed.tbl3.total[0])}</td><td></td><td style="text-align:center">${esc(parsed.tbl3.total[2])}</td></tr></tfoot>` : ''}
             </table>
           </div>
           <div class="nui-table-wrap">
@@ -5820,6 +5737,7 @@
                   ${hasKat ? `<td class="l" style="white-space:normal;min-width:220px">${r[4] ? esc(r[4]).replace(/\n/g, '<br>') : '–'}</td>` : ''}
                 </tr>`).join('')}
               </tbody>
+              ${parsed.tbl4?.total ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(parsed.tbl4.total[0])}</td><td></td><td style="text-align:center">${esc(parsed.tbl4.total[2])}</td><td></td>${hasKat ? '<td></td>' : ''}</tr></tfoot>` : ''}
             </table>
           </div>
         </div>
@@ -5855,34 +5773,6 @@
               <td style="text-align:center;color:var(--nui-ok)">${parsed.totalRow.success != null ? n0(parsed.totalRow.success) : '–'}</td>
               <td style="text-align:center;color:var(--nui-ok)">${esc(parsed.totalRow.rate || '–')}</td>
             </tr></tfoot>` : ''}
-          </table>
-        </div>
-      </div>
-    `;
-  }
-
-  function buildTab6PosLock(parsed) {
-    return `
-      <div class="nui-card">
-        <div class="nui-card-head">
-          <div>
-            <h3 class="nui-card-title">🔒 Tệp Gọi Data Máy POS Lock (${esc(parsed.month || '')})</h3>
-            <div class="nui-card-sub">Tổng: <b>${n0(parsed.grandTotal)}</b></div>
-          </div>
-          <button type="button" class="nui-btn-sm" onclick="exportTiepPosLockCsv()">⬇ Xuất CSV</button>
-        </div>
-        <div class="nui-table-wrap">
-          <table class="nui-table">
-            <thead><tr><th>STT</th><th class="l">Nhóm Kết Quả Gọi Data POS Lock</th><th>Số Lượng</th><th>Tỷ Lệ</th></tr></thead>
-            <tbody>
-              ${(parsed.items || []).map((it, i) => `<tr>
-                <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
-                <td class="l" style="font-weight:700">${esc(it.name)}</td>
-                <td style="text-align:center;font-weight:700">${n0(it.count)}</td>
-                <td style="text-align:center;font-weight:700">${esc(it.rate || '')}</td>
-              </tr>`).join('')}
-            </tbody>
-            ${parsed.totalRow ? `<tfoot><tr><td style="text-align:center">∑</td><td class="l">${esc(parsed.totalRow.name)}</td><td style="text-align:center">${n0(parsed.totalRow.count)}</td><td style="text-align:center">${esc(parsed.totalRow.rate || '100%')}</td></tr></tfoot>` : ''}
           </table>
         </div>
       </div>
