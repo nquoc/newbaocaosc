@@ -210,11 +210,15 @@
     tab2DataTonProduct: 'all',
     tab2DataTonOwner: 'all',
     tab2DataTonJob: 'all',
-    tab2DataTonProvince: 'all',
+    tab2DataTonProvinces: [],
     tab2DataTonSource: 'all',
+    tab2DataTonSla: 'all',
     tab2DataTonPoolMode: 'all',
     tab2DataTonQuery: '',
     tab2DataTonShowAll: false,
+    tab2DataTonSort: { k: 'createdMs', dir: -1 },
+    tab2DataTonProvOpen: false,
+    tab2DataTonProvQuery: '',
     tab2OfflineCoach: 'all',
     tab2OfflineSort: { k: 'atcPerCong', dir: -1 },
     tab2UserFiltered: false,
@@ -1758,6 +1762,7 @@
   function renderActiveNewUiTab() {
     const body = $('nuiTabBody');
     if (!body) return;
+    const provScrollTop = $('nuiProvMselList') ? $('nuiProvMselList').scrollTop : 0;
     renderSidebarNav();
 
     const activeEl = document.activeElement;
@@ -1772,6 +1777,9 @@
     else if (t === 'activemuctieu') renderTab4ActiveMucTieuImpact(body);
     else if (t === 'tieptrienkhai') renderTab6TiepTrienKhai(body);
 
+    if (provScrollTop && $('nuiProvMselList')) {
+      $('nuiProvMselList').scrollTop = provScrollTop;
+    }
     if (focusId) {
       const nextEl = $(focusId);
       if (nextEl) {
@@ -2025,11 +2033,14 @@
     NUI_STATE.tab2DataTonProduct = 'all';
     NUI_STATE.tab2DataTonOwner = 'all';
     NUI_STATE.tab2DataTonJob = 'all';
-    NUI_STATE.tab2DataTonProvince = 'all';
+    NUI_STATE.tab2DataTonProvinces = [];
     NUI_STATE.tab2DataTonSource = 'all';
+    NUI_STATE.tab2DataTonSla = 'all';
     NUI_STATE.tab2DataTonPoolMode = 'all';
     NUI_STATE.tab2DataTonQuery = '';
     NUI_STATE.tab2DataTonShowAll = false;
+    NUI_STATE.tab2DataTonProvOpen = false;
+    NUI_STATE.tab2DataTonProvQuery = '';
   }
 
   function getDataTonAgeDays(r, nowMs) {
@@ -2037,10 +2048,58 @@
     return Math.max(0, (nowMs - r.createdMs) / 86400000);
   }
 
+  function hasDataTonProv(prov) {
+    return Array.isArray(NUI_STATE.tab2DataTonProvinces) && NUI_STATE.tab2DataTonProvinces.includes(prov);
+  }
+
+  function matchDataTonSla(age, slaFilter) {
+    if (!slaFilter || slaFilter === 'all') return true;
+    if (age == null) return false;
+    if (slaFilter === 'ge10') return age >= 10;
+    if (slaFilter === 'ge7') return age >= 7;
+    if (slaFilter === '5to9') return age >= 5 && age < 10;
+    if (slaFilter === 'lt5') return age < 5;
+    return true;
+  }
+
+  function sortDataTonDetailRows(rows, sortCfg, nowMs) {
+    const cfg = sortCfg || { k: 'createdMs', dir: -1 };
+    const k = cfg.k || 'createdMs';
+    const dir = cfg.dir === 1 ? 1 : -1;
+
+    const getVal = r => {
+      if (k === 'retailerId') {
+        const n = Number(r.retailerId);
+        return !isNaN(n) && String(r.retailerId).trim() !== '' ? n : String(r.retailerId || '');
+      }
+      if (k === 'createdMs') return r.createdMs != null ? r.createdMs : 0;
+      if (k === 'age') {
+        const a = getDataTonAgeDays(r, nowMs);
+        return a != null ? a : -1;
+      }
+      if (k === 'pkg') return String(r.pkg || r.status || '');
+      if (k === 'extra') return [r.activeStatus, r.priority].filter(Boolean).join(' · ');
+      return String(r[k] || '');
+    };
+
+    return [...rows].sort((a, b) => {
+      const va = getVal(a);
+      const vb = getVal(b);
+      if (typeof va === 'number' && typeof vb === 'number') {
+        if (va !== vb) return dir * (va - vb);
+      } else {
+        const cmp = String(va).localeCompare(String(vb), 'vi');
+        if (cmp !== 0) return dir * cmp;
+      }
+      return (b.createdMs || 0) - (a.createdMs || 0);
+    });
+  }
+
   function getFilteredDataTonRows(channel, includeSubFilters = true) {
     const srcList = channel === 'online' ? (NUI_DATATON_STATE.online || []) : (NUI_DATATON_STATE.offline || []);
     const q = (NUI_STATE.tab2DataTonQuery || '').trim().toLowerCase();
     const nowMs = Date.now();
+    const selProvs = Array.isArray(NUI_STATE.tab2DataTonProvinces) ? NUI_STATE.tab2DataTonProvinces : [];
 
     const rows = srcList.filter(r => {
       if (NUI_STATE.tab2DataTonMonth !== 'all' && r.createdYm !== NUI_STATE.tab2DataTonMonth) return false;
@@ -2048,8 +2107,9 @@
       if (includeSubFilters) {
         if (NUI_STATE.tab2DataTonOwner !== 'all' && r.ownerFull !== NUI_STATE.tab2DataTonOwner) return false;
         if (NUI_STATE.tab2DataTonJob !== 'all' && r.jobType !== NUI_STATE.tab2DataTonJob) return false;
-        if (NUI_STATE.tab2DataTonProvince !== 'all' && r.province !== NUI_STATE.tab2DataTonProvince) return false;
+        if (selProvs.length > 0 && !selProvs.includes(r.province)) return false;
         if (NUI_STATE.tab2DataTonSource !== 'all' && r.source !== NUI_STATE.tab2DataTonSource) return false;
+        if (!matchDataTonSla(getDataTonAgeDays(r, nowMs), NUI_STATE.tab2DataTonSla)) return false;
         if (NUI_STATE.tab2DataTonPoolMode === 'pool' && !r.isPoolOffline) return false;
         if (NUI_STATE.tab2DataTonPoolMode === 'sla10') {
           const age = getDataTonAgeDays(r, nowMs);
@@ -2157,10 +2217,13 @@
       availProducts.map(p => `<option value="${esc(p)}" ${NUI_STATE.tab2DataTonProduct === p ? 'selected' : ''}>${esc(p)}</option>`).join('');
 
     const activeSubChips = [];
-    if (NUI_STATE.tab2DataTonOwner !== 'all') activeSubChips.push(`Người xử lý: ${typeof scMeta === 'function' && !/chăm sóc/i.test(NUI_STATE.tab2DataTonOwner) ? scMeta(NUI_STATE.tab2DataTonOwner).name : NUI_STATE.tab2DataTonOwner}`);
+    const selProvs = Array.isArray(NUI_STATE.tab2DataTonProvinces) ? NUI_STATE.tab2DataTonProvinces : [];
+    const slaLabels = { ge10: 'SLA ≥ 10 ngày', ge7: 'SLA ≥ 7 ngày', '5to9': 'SLA 5–9 ngày', lt5: 'SLA < 5 ngày' };
+    if (NUI_STATE.tab2DataTonOwner !== 'all') activeSubChips.push(`Nhân sự: ${typeof scMeta === 'function' && !/chăm sóc/i.test(NUI_STATE.tab2DataTonOwner) ? scMeta(NUI_STATE.tab2DataTonOwner).name : NUI_STATE.tab2DataTonOwner}`);
     if (NUI_STATE.tab2DataTonJob !== 'all') activeSubChips.push(`Loại CV: ${NUI_STATE.tab2DataTonJob}`);
-    if (NUI_STATE.tab2DataTonProvince !== 'all') activeSubChips.push(`Tỉnh: ${NUI_STATE.tab2DataTonProvince}`);
+    if (selProvs.length) activeSubChips.push(`Tỉnh (${selProvs.length}): ${selProvs.slice(0, 2).join(', ')}${selProvs.length > 2 ? ` +${selProvs.length - 2}` : ''}`);
     if (NUI_STATE.tab2DataTonSource !== 'all') activeSubChips.push(`Nguồn: ${NUI_STATE.tab2DataTonSource}`);
+    if (NUI_STATE.tab2DataTonSla !== 'all') activeSubChips.push(slaLabels[NUI_STATE.tab2DataTonSla] || NUI_STATE.tab2DataTonSla);
     if (NUI_STATE.tab2DataTonPoolMode === 'pool') activeSubChips.push('Tồn treo ngoài (CSKH HTTT)');
     if (NUI_STATE.tab2DataTonPoolMode === 'sla10') activeSubChips.push('Treo ngoài trễ SLA ≥ 10 ngày');
 
@@ -2176,8 +2239,16 @@
       </div>
     `;
 
+    const sortCfg = NUI_STATE.tab2DataTonSort || { k: 'createdMs', dir: -1 };
+    const thSort = (k, label, alignLeft = false) => {
+      const isAct = sortCfg.k === k;
+      const ic = isAct ? (sortCfg.dir === 1 ? '▲' : '▼') : '⇅';
+      return `<th class="${alignLeft ? 'l ' : ''}nui-th-sort" onclick="nuiSortDataTonDetail('${k}')">${label}<span class="nui-sort-ic${isAct ? ' active' : ''}">${ic}</span></th>`;
+    };
+
     const maxDetail = NUI_STATE.tab2DataTonShowAll ? detail.rows.length : 50;
-    const detailRows = [...detail.rows].sort((a, b) => (b.createdRaw || '').localeCompare(a.createdRaw || '')).slice(0, maxDetail);
+    const sortedDetailAll = sortDataTonDetailRows(detail.rows, sortCfg, nowMs);
+    const detailRows = sortedDetailAll.slice(0, maxDetail);
 
     if (isOnline) {
       const onScOwners = summarizeDataTonByOwner(baseRows, true, false);
@@ -2335,15 +2406,15 @@
               <table class="nui-table">
                 <thead>
                   <tr>
-                    <th>Retailer ID</th>
-                    <th>Thời gian tạo</th>
-                    <th>SLA</th>
-                    <th>Product</th>
-                    <th class="l">Ngành hàng</th>
-                    <th class="l">Loại công việc</th>
-                    <th class="l">Nguồn data</th>
-                    <th class="l">Người xử lý</th>
-                    <th>Active / Ưu tiên</th>
+                    ${thSort('retailerId', 'Retailer ID')}
+                    ${thSort('createdMs', 'Thời gian tạo')}
+                    ${thSort('age', 'SLA')}
+                    ${thSort('product', 'Product')}
+                    ${thSort('industry', 'Ngành hàng', true)}
+                    ${thSort('jobType', 'Loại công việc', true)}
+                    ${thSort('source', 'Nguồn data', true)}
+                    ${thSort('ownerName', 'Người xử lý', true)}
+                    ${thSort('extra', 'Active / Ưu tiên')}
                   </tr>
                 </thead>
                 <tbody>
@@ -2460,7 +2531,7 @@
                   <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th><th>Tổng tồn</th><th>SC giữ</th><th>Treo ngoài</th><th>FnB</th><th>Retail</th></tr></thead>
                   <tbody>
                     ${offProvs.map((p, idx) => {
-                      const isSel = NUI_STATE.tab2DataTonProvince === p.key && NUI_STATE.tab2DataTonPoolMode === 'all';
+                      const isSel = hasDataTonProv(p.key) && NUI_STATE.tab2DataTonPoolMode === 'all';
                       return `<tr data-val="${esc(p.key)}" onclick="nuiToggleDataTonSubFilter('province', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
                         <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
                         <td class="l" style="font-weight:700">${esc(p.key)}</td>
@@ -2519,7 +2590,7 @@
                   <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th><th>Treo ngoài</th><th>Tỷ trọng</th><th>FnB</th><th>Retail</th><th>Booking</th></tr></thead>
                   <tbody>
                     ${offPoolProvs.map((p, idx) => {
-                      const isSel = NUI_STATE.tab2DataTonPoolMode === 'pool' && NUI_STATE.tab2DataTonProvince === p.key;
+                      const isSel = NUI_STATE.tab2DataTonPoolMode === 'pool' && hasDataTonProv(p.key);
                       const pct = offPoolRows.length ? (p.total * 100 / offPoolRows.length).toFixed(1) : '0.0';
                       return `<tr data-val="${esc(p.key)}" onclick="nuiToggleDataTonPoolProv('pool', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(245,158,11,0.14);' : ''}">
                         <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
@@ -2557,7 +2628,7 @@
                   <thead><tr><th>STT</th><th class="l">Tỉnh / Thành phố</th><th>Trễ SLA ≥10d</th><th>Tỷ trọng</th><th>Lâu nhất</th><th>FnB</th><th>Retail</th></tr></thead>
                   <tbody>
                     ${offSla10Provs.map((p, idx) => {
-                      const isSel = NUI_STATE.tab2DataTonPoolMode === 'sla10' && NUI_STATE.tab2DataTonProvince === p.key;
+                      const isSel = NUI_STATE.tab2DataTonPoolMode === 'sla10' && hasDataTonProv(p.key);
                       const pct = offSla10Rows.length ? (p.total * 100 / offSla10Rows.length).toFixed(1) : '0.0';
                       return `<tr data-val="${esc(p.key)}" onclick="nuiToggleDataTonPoolProv('sla10', this.dataset.val)" style="cursor:pointer;${isSel ? 'background:rgba(244,63,94,0.14);' : ''}">
                         <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
@@ -2588,23 +2659,89 @@
           <div class="nui-card-head">
             <div>
               <h4 class="nui-card-title">📋 Danh sách chi tiết Data tồn Offline (${n0(detail.rows.length)} gian hàng)</h4>
-              <div class="nui-card-sub">Hiển thị ${n0(detailRows.length)}/${n0(detail.rows.length)} dòng mới nhất theo Thời gian tạo</div>
+              <div class="nui-card-sub">Hiển thị ${n0(detailRows.length)}/${n0(detail.rows.length)} dòng · Bấm tiêu đề cột để sắp xếp</div>
             </div>
             ${detail.rows.length > 50 ? `<button type="button" class="nui-btn-sm" onclick="nuiToggleDataTonShowAll()">${NUI_STATE.tab2DataTonShowAll ? 'Thu gọn 50 dòng' : `Xem tất cả (${n0(detail.rows.length)})`}</button>` : ''}
           </div>
-          <div class="nui-table-wrap" style="max-height:420px">
+          ${(() => {
+            const ownerCounts = new Map();
+            baseRows.forEach(r => {
+              if (!ownerCounts.has(r.ownerFull)) ownerCounts.set(r.ownerFull, { full: r.ownerFull, name: r.ownerName, count: 0 });
+              ownerCounts.get(r.ownerFull).count++;
+            });
+            const ownerList = Array.from(ownerCounts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'));
+            const ownerOpts = '<option value="all">Tất cả nhân sự (' + n0(baseRows.length) + ')</option>' +
+              ownerList.map(o => `<option value="${esc(o.full)}" ${NUI_STATE.tab2DataTonOwner === o.full ? 'selected' : ''}>${esc(o.name)} (${n0(o.count)})</option>`).join('');
+
+            const srcOpts = '<option value="all">Tất cả nguồn (' + n0(offSources.length) + ')</option>' +
+              offSources.map(s => `<option value="${esc(s.key)}" ${NUI_STATE.tab2DataTonSource === s.key ? 'selected' : ''}>${esc(s.key)} (${n0(s.total)})</option>`).join('');
+
+            const provQuery = (NUI_STATE.tab2DataTonProvQuery || '').trim().toLowerCase();
+            const filteredProvs = offProvs.filter(p => !provQuery || p.key.toLowerCase().includes(provQuery));
+            const provBtnLabel = !selProvs.length
+              ? `Tỉnh / TP: Tất cả (${n0(offProvs.length)})`
+              : (selProvs.length === 1 ? `Tỉnh: ${selProvs[0]}` : `Tỉnh: Đã chọn ${selProvs.length} tỉnh`);
+            const hasDetailFilters = selProvs.length > 0 || NUI_STATE.tab2DataTonOwner !== 'all' || NUI_STATE.tab2DataTonSla !== 'all' || NUI_STATE.tab2DataTonSource !== 'all' || NUI_STATE.tab2DataTonProduct !== 'all' || NUI_STATE.tab2DataTonPoolMode !== 'all';
+
+            return `
+              <div class="nui-filter-row" style="margin-bottom:12px">
+                <div class="nui-msel" id="nuiProvMsel">
+                  <button type="button" class="nui-msel-btn${NUI_STATE.tab2DataTonProvOpen ? ' is-open' : ''}${selProvs.length ? ' is-filtered' : ''}" onclick="nuiToggleDataTonProvDropdown(event)" title="${esc(selProvs.join(', ') || 'Chọn nhiều tỉnh / thành phố')}">
+                    <span style="overflow:hidden;text-overflow:ellipsis">📍 ${esc(provBtnLabel)}</span>
+                    <span style="font-size:10px;opacity:0.75">${NUI_STATE.tab2DataTonProvOpen ? '▲' : '▼'}</span>
+                  </button>
+                  ${NUI_STATE.tab2DataTonProvOpen ? `
+                    <div class="nui-msel-menu" onclick="event.stopPropagation()">
+                      <input id="nuiInp_tab2DataTonProv" class="nui-msel-search" type="text" placeholder="🔍 Tìm tỉnh / thành phố..." value="${esc(NUI_STATE.tab2DataTonProvQuery)}" oninput="nuiSetDataTonFilter('provQuery', this.value)">
+                      <div class="nui-msel-actions">
+                        <span>Đã chọn <b>${n0(selProvs.length)}</b>/${n0(offProvs.length)}</span>
+                        <div style="display:flex;gap:6px">
+                          <button type="button" class="nui-msel-link" onclick="nuiSelectAllDataTonProvinces()">Chọn tất cả</button>
+                          <button type="button" class="nui-msel-link" onclick="nuiClearDataTonProvinces()">Bỏ chọn</button>
+                        </div>
+                      </div>
+                      <div class="nui-msel-list" id="nuiProvMselList">
+                        ${filteredProvs.map(p => {
+                          const checked = selProvs.includes(p.key);
+                          return `<label class="nui-msel-opt">
+                            <span class="nui-msel-opt-left">
+                              <input type="checkbox" value="${esc(p.key)}" ${checked ? 'checked' : ''} onchange="nuiToggleDataTonProvinceMulti(this.value)">
+                              <span class="nui-msel-opt-name" title="${esc(p.key)}">${esc(p.key)}</span>
+                            </span>
+                            <span class="nui-msel-opt-cnt">${n0(p.total)}</span>
+                          </label>`;
+                        }).join('') || '<div style="padding:10px;text-align:center;font-size:12px;color:var(--nui-mut)">Không tìm thấy tỉnh phù hợp</div>'}
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+                <label>Nhân sự: <select onchange="nuiSetDataTonFilter('owner', this.value)" style="max-width:175px">${ownerOpts}</select></label>
+                <label>SLA: <select onchange="nuiSetDataTonFilter('sla', this.value)">
+                  <option value="all" ${NUI_STATE.tab2DataTonSla === 'all' ? 'selected' : ''}>Tất cả SLA</option>
+                  <option value="ge10" ${NUI_STATE.tab2DataTonSla === 'ge10' ? 'selected' : ''}>🔴 Trễ ≥ 10 ngày</option>
+                  <option value="ge7" ${NUI_STATE.tab2DataTonSla === 'ge7' ? 'selected' : ''}>🟠 Từ ≥ 7 ngày</option>
+                  <option value="5to9" ${NUI_STATE.tab2DataTonSla === '5to9' ? 'selected' : ''}>🟡 Từ 5 – 9 ngày</option>
+                  <option value="lt5" ${NUI_STATE.tab2DataTonSla === 'lt5' ? 'selected' : ''}>🟢 Dưới 5 ngày</option>
+                </select></label>
+                <label>Nguồn: <select onchange="nuiSetDataTonFilter('source', this.value)" style="max-width:155px">${srcOpts}</select></label>
+                <label>Product: <select onchange="nuiSetDataTonFilter('product', this.value)">${prodOpts}</select></label>
+                ${hasDetailFilters ? `<button type="button" class="nui-btn-sm" onclick="nuiClearDataTonDetailFilters()">✕ Xóa lọc</button>` : ''}
+              </div>
+            `;
+          })()}
+          <div class="nui-table-wrap" style="max-height:460px">
             <table class="nui-table">
               <thead>
                 <tr>
-                  <th>Retailer ID</th>
-                  <th>Thời gian tạo</th>
-                  <th>SLA</th>
-                  <th>Product</th>
-                  <th class="l">Ngành hàng</th>
-                  <th class="l">Nguồn data</th>
-                  <th class="l">Tỉnh / Thành phố</th>
-                  <th class="l">Người xử lý</th>
-                  <th>Gói / Trạng thái</th>
+                  ${thSort('retailerId', 'Retailer ID')}
+                  ${thSort('createdMs', 'Thời gian tạo')}
+                  ${thSort('age', 'SLA')}
+                  ${thSort('product', 'Product')}
+                  ${thSort('industry', 'Ngành hàng', true)}
+                  ${thSort('source', 'Nguồn data', true)}
+                  ${thSort('province', 'Tỉnh / Thành phố', true)}
+                  ${thSort('ownerName', 'Người xử lý', true)}
+                  ${thSort('pkg', 'Gói / Trạng thái')}
                 </tr>
               </thead>
               <tbody>
@@ -2703,9 +2840,23 @@
   window.nuiClearDataTonSubFilters = function () {
     NUI_STATE.tab2DataTonOwner = 'all';
     NUI_STATE.tab2DataTonJob = 'all';
-    NUI_STATE.tab2DataTonProvince = 'all';
+    NUI_STATE.tab2DataTonProvinces = [];
     NUI_STATE.tab2DataTonSource = 'all';
+    NUI_STATE.tab2DataTonSla = 'all';
     NUI_STATE.tab2DataTonPoolMode = 'all';
+    NUI_STATE.tab2DataTonProvOpen = false;
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiClearDataTonDetailFilters = function () {
+    NUI_STATE.tab2DataTonProduct = 'all';
+    NUI_STATE.tab2DataTonOwner = 'all';
+    NUI_STATE.tab2DataTonJob = 'all';
+    NUI_STATE.tab2DataTonProvinces = [];
+    NUI_STATE.tab2DataTonSource = 'all';
+    NUI_STATE.tab2DataTonSla = 'all';
+    NUI_STATE.tab2DataTonPoolMode = 'all';
+    NUI_STATE.tab2DataTonProvOpen = false;
     NUI_STATE.tab2DataTonShowAll = false;
     renderActiveNewUiTab();
   };
@@ -2714,27 +2865,89 @@
     else if (key === 'month') NUI_STATE.tab2DataTonMonth = val || 'all';
     else if (key === 'product') NUI_STATE.tab2DataTonProduct = val || 'all';
     else if (key === 'owner') NUI_STATE.tab2DataTonOwner = val || 'all';
+    else if (key === 'source') NUI_STATE.tab2DataTonSource = val || 'all';
+    else if (key === 'sla') NUI_STATE.tab2DataTonSla = val || 'all';
     else if (key === 'query') NUI_STATE.tab2DataTonQuery = val || '';
+    else if (key === 'provQuery') {
+      NUI_STATE.tab2DataTonProvQuery = val || '';
+      renderActiveNewUiTab();
+      return;
+    }
     NUI_STATE.tab2DataTonShowAll = false;
     renderActiveNewUiTab();
   };
+  window.nuiToggleDataTonProvDropdown = function (ev) {
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    NUI_STATE.tab2DataTonProvOpen = !NUI_STATE.tab2DataTonProvOpen;
+    renderActiveNewUiTab();
+  };
+  window.nuiToggleDataTonProvinceMulti = function (prov) {
+    const arr = Array.isArray(NUI_STATE.tab2DataTonProvinces) ? [...NUI_STATE.tab2DataTonProvinces] : [];
+    const idx = arr.indexOf(prov);
+    if (idx >= 0) arr.splice(idx, 1);
+    else arr.push(prov);
+    NUI_STATE.tab2DataTonProvinces = arr;
+    NUI_STATE.tab2DataTonPoolMode = 'all';
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiSelectAllDataTonProvinces = function () {
+    const base = getFilteredDataTonRows(NUI_STATE.tab2Channel === 'dataton_online' ? 'online' : 'offline', false);
+    const q = (NUI_STATE.tab2DataTonProvQuery || '').trim().toLowerCase();
+    const provs = [...new Set(base.rows.map(r => r.province).filter(Boolean))];
+    const matched = q ? provs.filter(p => p.toLowerCase().includes(q)) : provs;
+    const next = new Set(Array.isArray(NUI_STATE.tab2DataTonProvinces) ? NUI_STATE.tab2DataTonProvinces : []);
+    matched.forEach(p => next.add(p));
+    NUI_STATE.tab2DataTonProvinces = Array.from(next);
+    NUI_STATE.tab2DataTonPoolMode = 'all';
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiClearDataTonProvinces = function () {
+    NUI_STATE.tab2DataTonProvinces = [];
+    NUI_STATE.tab2DataTonShowAll = false;
+    renderActiveNewUiTab();
+  };
+  window.nuiSortDataTonDetail = function (k) {
+    const cur = NUI_STATE.tab2DataTonSort || { k: 'createdMs', dir: -1 };
+    if (cur.k === k) cur.dir = -cur.dir;
+    else {
+      cur.k = k;
+      cur.dir = (k === 'createdMs' || k === 'age') ? -1 : 1;
+    }
+    NUI_STATE.tab2DataTonSort = { ...cur };
+    renderActiveNewUiTab();
+  };
+  if (!window._nuiProvOutsideClickBound) {
+    window._nuiProvOutsideClickBound = true;
+    document.addEventListener('click', ev => {
+      if (!NUI_STATE.tab2DataTonProvOpen) return;
+      const box = $('nuiProvMsel');
+      if (box && box.contains(ev.target)) return;
+      NUI_STATE.tab2DataTonProvOpen = false;
+      renderActiveNewUiTab();
+    });
+  }
   window.nuiToggleDataTonSubFilter = function (kind, val) {
     if (kind === 'owner') NUI_STATE.tab2DataTonOwner = (NUI_STATE.tab2DataTonOwner === val) ? 'all' : val;
     else if (kind === 'job') NUI_STATE.tab2DataTonJob = (NUI_STATE.tab2DataTonJob === val) ? 'all' : val;
     else if (kind === 'province') {
-      if (NUI_STATE.tab2DataTonProvince === val && NUI_STATE.tab2DataTonPoolMode === 'all') NUI_STATE.tab2DataTonProvince = 'all';
-      else { NUI_STATE.tab2DataTonProvince = val; NUI_STATE.tab2DataTonPoolMode = 'all'; }
+      const sel = Array.isArray(NUI_STATE.tab2DataTonProvinces) ? NUI_STATE.tab2DataTonProvinces : [];
+      if (sel.length === 1 && sel[0] === val && NUI_STATE.tab2DataTonPoolMode === 'all') NUI_STATE.tab2DataTonProvinces = [];
+      else { NUI_STATE.tab2DataTonProvinces = [val]; NUI_STATE.tab2DataTonPoolMode = 'all'; }
     } else if (kind === 'source') NUI_STATE.tab2DataTonSource = (NUI_STATE.tab2DataTonSource === val) ? 'all' : val;
     NUI_STATE.tab2DataTonShowAll = false;
     renderActiveNewUiTab();
   };
   window.nuiToggleDataTonPoolProv = function (mode, prov) {
-    if (NUI_STATE.tab2DataTonPoolMode === mode && NUI_STATE.tab2DataTonProvince === prov) {
+    const sel = Array.isArray(NUI_STATE.tab2DataTonProvinces) ? NUI_STATE.tab2DataTonProvinces : [];
+    const sameProv = (!prov || prov === 'all') ? sel.length === 0 : (sel.length === 1 && sel[0] === prov);
+    if (NUI_STATE.tab2DataTonPoolMode === mode && sameProv) {
       NUI_STATE.tab2DataTonPoolMode = 'all';
-      NUI_STATE.tab2DataTonProvince = 'all';
+      NUI_STATE.tab2DataTonProvinces = [];
     } else {
       NUI_STATE.tab2DataTonPoolMode = mode;
-      NUI_STATE.tab2DataTonProvince = prov || 'all';
+      NUI_STATE.tab2DataTonProvinces = (!prov || prov === 'all') ? [] : [prov];
     }
     NUI_STATE.tab2DataTonShowAll = false;
     renderActiveNewUiTab();
@@ -2746,8 +2959,9 @@
   window.nuiExportTab2DataTonCsv = function () {
     const channel = NUI_STATE.tab2Channel === 'dataton_online' ? 'online' : 'offline';
     const { rows, nowMs } = getFilteredDataTonRows(channel, true);
+    const sortedRows = sortDataTonDetailRows(rows, NUI_STATE.tab2DataTonSort, nowMs);
     const head = ['Kênh', 'Retailer ID', 'Thời gian tạo', 'SLA (ngày)', 'Trễ SLA >=10d', 'Product', 'Ngành hàng', 'Nguồn data', 'Loại công việc', 'Tỉnh/Thành phố', 'Địa điểm', 'Người xử lý', 'Trạng thái', 'Active Status', 'Độ ưu tiên', 'Gói hợp đồng'];
-    const lines = [head].concat(rows.map(r => {
+    const lines = [head].concat(sortedRows.map(r => {
       const age = getDataTonAgeDays(r, nowMs);
       const isSla10 = r.isPoolOffline && age != null && age >= 10;
       return [
