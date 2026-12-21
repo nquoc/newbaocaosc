@@ -12,7 +12,7 @@
   const CACHE_KEY_NUI_GS = 'nui_google_sheets_v1';
   const CACHE_KEY_NUI_OFFLINE_EFF = 'nui_offline_eff_v1';
   const CACHE_KEY_NUI_TIEN_ONLINE = 'nui_tien_online_v1';
-  const CACHE_KEY_NUI_ONLINE_EFF = 'nui_online_eff_monthly_v1';
+  const CACHE_KEY_NUI_ONLINE_EFF = 'nui_online_eff_monthly_v2';
   const CACHE_KEY_NUI_DATATON_TAB2 = 'nui_dataton_tab2_v1';
   const CACHE_KEY_NUI_MUCTIEU = 'nui_muctieu_sheet46_v1';
   const MAIN_SPREADSHEET_ID = '1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY';
@@ -26,6 +26,12 @@
     "'Chấm call'!A1:O" // gid=132735343 (Kiểm soát call Online của Tiến)
   ];
   const ONLINE_EFF_SOURCES = [
+    {
+      monthNum: 12,
+      monthLabel: 'Tháng 12',
+      spreadsheetId: '18y4AShYUgqWkmpQKC6GGckymTsX8Qvd2Yuhhb7YVNHA',
+      range: "'Report ONLINE'!CS1:DO25" // gid=778768244 (THỐNG KÊ THEO THÁNG T12)
+    },
     {
       monthNum: 11,
       monthLabel: 'Tháng 11',
@@ -200,7 +206,7 @@
     tab2OnlineEvalFilter: 'all',
     tab2OnlineQuery: '',
     tab2OnlineShowAll: false,
-    tab2OnlineEffMonth: 11,
+    tab2OnlineEffMonth: 12,
     tab2OnlineEffRegion: 'all',
     tab2OnlineEffStatus: 'all',
     tab2OnlineEffQuery: '',
@@ -849,7 +855,7 @@
   }
 
   /* ========================================================================
-     2B2. NĂNG SUẤT & TALKTIME ONLINE THEO THÁNG (Sheet: Report ONLINE T10 & T11)
+     2B2. NĂNG SUẤT & TALKTIME ONLINE THEO THÁNG (Sheet: Report ONLINE T10–T12)
      ======================================================================== */
   function parseOnlineEffNum(val) {
     if (val == null || val === '') return 0;
@@ -1078,7 +1084,7 @@
         if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
       } catch (err) {
         console.error('[Tab 2 Online Eff Error]:', err);
-        NUI_ONLINE_EFF_STATE.error = err.message || 'Lỗi đọc sheet Report ONLINE (T10 & T11)';
+        NUI_ONLINE_EFF_STATE.error = err.message || 'Lỗi đọc sheet Report ONLINE (T10–T12)';
         if (NUI_STATE.activeTab === 'hieusuat') scheduleNewUiRefresh();
       } finally {
         NUI_ONLINE_EFF_STATE.loading = false;
@@ -3318,12 +3324,12 @@
     const months = NUI_ONLINE_EFF_STATE.months || [];
     if (!months.length) {
       if (NUI_ONLINE_EFF_STATE.loading || !NUI_ONLINE_EFF_STATE.loaded) {
-        return loadingCard('Đang tải Năng suất Call & Talktime Online (T10 & T11) qua Google Service Account…');
+        return loadingCard('Đang tải Năng suất Call & Talktime Online (T10–T12) qua Google Service Account…');
       }
       return missingDataCard(
-        'Năng suất Call & Talktime Online (Report ONLINE T10 & T11)',
+        'Năng suất Call & Talktime Online (Report ONLINE T10–T12)',
         NUI_ONLINE_EFF_STATE.error || 'Chưa đọc được dữ liệu từ sheet Report ONLINE.',
-        'Kiểm tra quyền Service Account vào 2 spreadsheet Report ONLINE (T10 & T11).'
+        'Kiểm tra quyền Service Account vào các spreadsheet Report ONLINE (T10–T12).'
       );
     }
 
@@ -3379,7 +3385,7 @@
         <div class="nui-card-head">
           <div>
             <h4 class="nui-card-title">📞 Năng Suất Call &amp; Talktime Online (${esc(curMonth.title)})</h4>
-            <div class="nui-card-sub">Nguồn: Sheet <b>Report ONLINE</b> (T10 &amp; T11) · Phân bổ theo khung giờ 7h–20h, Tỷ lệ kết nối &amp; KPI Talktime</div>
+            <div class="nui-card-sub">Nguồn: Sheet <b>Report ONLINE</b> (T10–T12) · Phân bổ theo khung giờ 7h–20h, Tỷ lệ kết nối &amp; KPI Talktime</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             ${srcBadge}
@@ -3654,7 +3660,7 @@
   }
 
   window.nuiSetOnlineEffFilter = function (key, val) {
-    if (key === 'month') NUI_STATE.tab2OnlineEffMonth = parseInt(val, 10) || 11;
+    if (key === 'month') NUI_STATE.tab2OnlineEffMonth = parseInt(val, 10) || 12;
     else if (key === 'region') NUI_STATE.tab2OnlineEffRegion = val || 'all';
     else if (key === 'status') NUI_STATE.tab2OnlineEffStatus = val || 'all';
     else if (key === 'query') NUI_STATE.tab2OnlineEffQuery = val || '';
@@ -3780,7 +3786,7 @@
       : kpiCard(
           '📞 Năng suất Call TB',
           NUI_ONLINE_EFF_STATE.loading ? 'Đang tải…' : 'Chưa có dữ liệu',
-          'Đọc từ sheet Report ONLINE (T10 & T11)',
+          'Đọc từ sheet Report ONLINE (T10–T12)',
           '#f59e0b',
           'font-size:17px;color:var(--nui-warn)'
         );
@@ -3853,7 +3859,7 @@
       <div class="nui-channel-block online">
         <div class="nui-channel-header">
           <h3 class="nui-channel-title"><span>🌐 ONLINE</span><span class="nui-pill-tag online">Hiệu suất Online</span></h3>
-          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b> &amp; <b>Report ONLINE (T10–T11)</b> · Google Service Account</span>
+          <span style="font-size:12px;color:var(--nui-mut)">Nguồn: Sheet <b>KPI /addon</b> &amp; <b>Report ONLINE (T10–T12)</b> · Google Service Account</span>
         </div>
         <div class="nui-group-label">⚡ Hiệu suất (Online)</div>
         ${talkSummaryHtml}
