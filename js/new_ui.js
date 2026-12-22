@@ -9,7 +9,7 @@
   const NEW_TAB_KEY = 'tc_new_dashboard_tab';
   const SIDEBAR_COLLAPSED_KEY = 'tc_new_sidebar_collapsed';
   const SIDEBAR_EXPANDED_KEY = 'tc_new_sidebar_expanded';
-  const CACHE_KEY_NUI_GS = 'nui_google_sheets_v1';
+  const CACHE_KEY_NUI_GS = 'nui_google_sheets_v2';
   const CACHE_KEY_NUI_OFFLINE_EFF = 'nui_offline_eff_v1';
   const CACHE_KEY_NUI_TIEN_ONLINE = 'nui_tien_online_v1';
   const CACHE_KEY_NUI_ONLINE_EFF = 'nui_online_eff_monthly_v2';
@@ -63,7 +63,8 @@
     "'impact theo tỉnh/tp'!A1:R100",        // 5: Impact theo Tỉnh/TP (A:H) & Chi tiết theo Team (J:R)
     "'Impact theo tệp /ngành hàng'!A1:Z30", // 6: Impact theo Nguồn Data & Ngành hàng / Sản phẩm
     "'impact online'!A1:Z50",               // 7: Impact Online theo Tệp & theo Tháng
-    "'Khách ký mới'!A1:H50"                 // 8: Tỷ lệ chăm khách New & Tỷ lệ Inactive 2026
+    "'Khách ký mới'!A1:H50",                // 8: Tỷ lệ chăm khách New & Tỷ lệ Inactive 2026
+    "'TK chuyển QA'!A1:L100"                // 9: Theo dõi tiến độ xử lý TK của QA (gid=1643780377)
   ];
 
   const NUI_TABS = [
@@ -121,6 +122,13 @@
         { key: 'retail', icon: '🛒', label: 'Retail lớn (HĐĐT)' },
         { key: 'taiky', icon: '🔄', label: 'Tái ký' }
       ]
+    },
+    {
+      id: 'qa_tiendo',
+      num: 'Tab 7',
+      icon: '📝',
+      label: 'Tiến độ xử lý TK QA',
+      subItems: []
     }
   ];
 
@@ -144,7 +152,8 @@
     impactOnlineMuc2: null,
     khachKyMoiCareRaw: null,
     khachKyMoiInactiveTitle: '',
-    khachKyMoiInactiveRaw: null
+    khachKyMoiInactiveRaw: null,
+    qaTicketData: null
   };
 
   const NUI_OFFLINE_EFF_STATE = {
@@ -251,6 +260,7 @@
     tab4OnlineMonthSort: { k: 0, dir: 1 },
     tab6Section: 'fnb',
     tab6FnbSearch: '',
+    tab7QaSearch: '',
     charts: {}
   };
 
@@ -343,6 +353,131 @@
     return { offline: { headers: offlineHeaders, rows: offlineRows }, online };
   }
 
+  function parseQaTicketSheet(rows) {
+    if (!Array.isArray(rows) || !rows.length) return null;
+
+    // 1. Bảng trái trên: Theo dõi số lượng xử lý TK SC chuyển sang QA (cột A:E)
+    let leftTitle = 'Theo dõi số lượng xử lý TK SC chuyển sang QA năm 2026';
+    if (rows[0] && String(rows[0][0] || '').trim()) leftTitle = String(rows[0][0]).trim();
+    const monthlyHdrIdx = rows.findIndex(r => r && /tháng/i.test(String(r[0] || '')) && /chuyển|tk/i.test(String(r[1] || '')));
+    const monthlyHeaders = monthlyHdrIdx >= 0
+      ? rows[monthlyHdrIdx].slice(0, 5).map(c => String(c || '').trim())
+      : ['Tháng', 'Số lượng TK chuyển', 'Đã xử lý xong', 'Đang xử lý', 'Chưa xử lý'];
+    const monthlyRows = [];
+    let monthlyTotal = null;
+    if (monthlyHdrIdx >= 0) {
+      for (let i = monthlyHdrIdx + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const c0 = String(r[0] || '').trim();
+        if (!c0) break;
+        if (/count|nguyên nhân|hình thức/i.test(c0)) break;
+        const item = {
+          label: /^\d+$/.test(c0) ? `Tháng ${c0}` : c0,
+          rawLabel: c0,
+          totalTransfer: parseVnNumber(r[1]),
+          done: parseVnNumber(r[2]),
+          inProgress: parseVnNumber(r[3]),
+          pending: parseVnNumber(r[4])
+        };
+        if (/^tổng/i.test(c0)) {
+          monthlyTotal = item;
+          break;
+        }
+        monthlyRows.push(item);
+      }
+    }
+
+    // 2. Bảng phải: Theo dõi số lượng xử lý TK sai địa chỉ team offline (tìm cột "Khu vực")
+    let rightTitle = 'Theo dõi số lượng xử lý TK sai địa chỉ team offline 2026';
+    let rStartCol = 6;
+    let regionHdrIdx = -1;
+    for (let i = 0; i < Math.min(rows.length, 15); i++) {
+      const r = rows[i] || [];
+      const kvCol = r.findIndex((c, ci) => ci >= 4 && /^khu\s*vực$/i.test(String(c || '').trim()));
+      if (kvCol >= 0) {
+        rStartCol = kvCol;
+        regionHdrIdx = i;
+        break;
+      }
+    }
+    if (rows[0] && String(rows[0][rStartCol] || '').trim()) rightTitle = String(rows[0][rStartCol]).trim();
+    const regionHeaders = regionHdrIdx >= 0
+      ? rows[regionHdrIdx].slice(rStartCol, rStartCol + 4).map(c => String(c || '').trim())
+      : ['Khu vực', 'SL chuyển', 'Số lượng SM phản hồi', 'QA phản hồi'];
+    const regionRows = [];
+    let regionTotal = null;
+    if (regionHdrIdx >= 0) {
+      for (let i = regionHdrIdx + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const c0 = String(r[rStartCol] || '').trim();
+        if (!c0) continue;
+        const item = {
+          region: c0,
+          transferred: parseVnNumber(r[rStartCol + 1]),
+          smFeedback: parseVnNumber(r[rStartCol + 2]),
+          qaFeedback: parseVnNumber(r[rStartCol + 3])
+        };
+        if (/^tổng/i.test(c0)) {
+          regionTotal = item;
+          break;
+        }
+        regionRows.push(item);
+      }
+    }
+
+    // 3. Bảng trái dưới: Hình thức khai thác thông tin KH / Nguyên nhân
+    let reasonSectionTitle = 'Hình thức khai thác thông tin KH';
+    const countRowIdx = rows.findIndex((r, idx) => idx >= 5 && r && /hình thức khai thác|khai thác thông tin/i.test(String(r[1] || r[0] || '')));
+    if (countRowIdx >= 0) {
+      const tVal = String(rows[countRowIdx][1] || rows[countRowIdx][0] || '').trim();
+      if (tVal) reasonSectionTitle = tVal;
+    }
+    const reasonHdrIdx = rows.findIndex((r, idx) => idx >= 5 && r && /^nguyên\s*nhân$/i.test(String(r[0] || '').trim()));
+    let cScOff = 2, cScOnl = 3, cTotCol = 4;
+    if (reasonHdrIdx >= 0) {
+      const hr = rows[reasonHdrIdx] || [];
+      const iOff = hr.findIndex(c => /offline/i.test(String(c || '')));
+      const iOnl = hr.findIndex(c => /online/i.test(String(c || '')));
+      const iTot = hr.findIndex(c => /tổng/i.test(String(c || '')));
+      if (iOff >= 0) cScOff = iOff;
+      if (iOnl >= 0) cScOnl = iOnl;
+      if (iTot >= 0) cTotCol = iTot;
+    }
+    const reasonRows = [];
+    let reasonTotal = null;
+    if (reasonHdrIdx >= 0) {
+      for (let i = reasonHdrIdx + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const c0 = String(r[0] || '').trim();
+        const scOff = parseVnNumber(r[cScOff]);
+        const scOnl = parseVnNumber(r[cScOnl]);
+        const tot = parseVnNumber(r[cTotCol]);
+        if (!c0 && scOff === 0 && scOnl === 0 && tot === 0) continue;
+        if (!c0) continue;
+        const item = { reason: c0, scOffline: scOff, scOnline: scOnl, total: tot || (scOff + scOnl) };
+        if (/^tổng/i.test(c0)) {
+          reasonTotal = item;
+          break;
+        }
+        reasonRows.push(item);
+      }
+    }
+
+    return {
+      leftTitle,
+      monthlyHeaders,
+      monthlyRows,
+      monthlyTotal,
+      rightTitle,
+      regionHeaders,
+      regionRows,
+      regionTotal,
+      reasonSectionTitle,
+      reasonRows,
+      reasonTotal
+    };
+  }
+
   function applyNuiValueRanges(valueRanges, source, timeStr) {
     if (!Array.isArray(valueRanges) || valueRanges.length < 8) return;
 
@@ -385,6 +520,7 @@
     NUI_GS_STATE.khachKyMoiInactiveRaw = inactHdrIdx >= 0
       ? kkmVals.slice(inactHdrIdx).filter(r => r.some(c => String(c || '').trim() !== ''))
       : null;
+    NUI_GS_STATE.qaTicketData = parseQaTicketSheet(valueRanges[9]?.values || []);
 
     NUI_GS_STATE.loaded = true;
     NUI_GS_STATE.error = '';
@@ -1585,7 +1721,7 @@
     if (val == null || isNaN(val)) return '';
     const id = chart && chart.canvas ? chart.canvas.id : '';
     if (id === 'nuiChartActiveRate' || id === 'nuiChartOnlineImpact') return `${Number(val).toFixed(1)}%`;
-    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff') return `${Math.round(val)}`;
+    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion') return `${Math.round(val)}`;
     if (id === 'nuiChartOnlineEffHourly') return Number(val) > 0 ? Number(val).toFixed(1) : '';
     if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
     if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
@@ -1782,6 +1918,7 @@
     else if (t === 'kpi') renderTab3Kpi(body);
     else if (t === 'activemuctieu') renderTab4ActiveMucTieuImpact(body);
     else if (t === 'tieptrienkhai') renderTab6TiepTrienKhai(body);
+    else if (t === 'qa_tiendo') renderTab7QaTicket(body);
 
     if (provScrollTop && $('nuiProvMselList')) {
       $('nuiProvMselList').scrollTop = provScrollTop;
@@ -5998,6 +6135,320 @@
       </div>
     `;
   }
+
+  /* ========================================================================
+     TAB 7: THEO DÕI TIẾN ĐỘ XỬ LÝ TK CỦA QA (Sheet: TK chuyển QA)
+     ======================================================================== */
+  function renderTab7QaTicket(body) {
+    const qa = NUI_GS_STATE.qaTicketData;
+    if (!qa) {
+      if (NUI_GS_STATE.loading || !NUI_GS_STATE.loaded) {
+        body.innerHTML = loadingCard('Đang tải dữ liệu sheet "TK chuyển QA" qua Google Service Account…');
+        return;
+      }
+      body.innerHTML = missingDataCard(
+        'Theo dõi tiến độ xử lý TK của QA',
+        NUI_GS_STATE.error || 'Chưa đọc được dữ liệu từ sheet "TK chuyển QA".',
+        'Kiểm tra quyền Service Account và tên tab "TK chuyển QA" trong spreadsheet chính.'
+      );
+      return;
+    }
+
+    const mRows = qa.monthlyRows || [];
+    const mTot = qa.monthlyTotal || {
+      totalTransfer: mRows.reduce((s, r) => s + r.totalTransfer, 0),
+      done: mRows.reduce((s, r) => s + r.done, 0),
+      inProgress: mRows.reduce((s, r) => s + r.inProgress, 0),
+      pending: mRows.reduce((s, r) => s + r.pending, 0)
+    };
+    const donePct = mTot.totalTransfer ? (mTot.done * 100 / mTot.totalTransfer) : 0;
+
+    const rRows = qa.regionRows || [];
+    const rTot = qa.regionTotal || {
+      transferred: rRows.reduce((s, r) => s + r.transferred, 0),
+      smFeedback: rRows.reduce((s, r) => s + r.smFeedback, 0),
+      qaFeedback: rRows.reduce((s, r) => s + r.qaFeedback, 0)
+    };
+    const smPct = rTot.transferred ? (rTot.smFeedback * 100 / rTot.transferred) : 0;
+
+    const allReasons = [...(qa.reasonRows || [])].sort((a, b) => b.total - a.total || a.reason.localeCompare(b.reason, 'vi'));
+    const q = (NUI_STATE.tab7QaSearch || '').trim().toLowerCase();
+    const shownReasons = allReasons.filter(r => !q || r.reason.toLowerCase().includes(q));
+    const reTot = qa.reasonTotal || {
+      scOffline: allReasons.reduce((s, r) => s + r.scOffline, 0),
+      scOnline: allReasons.reduce((s, r) => s + r.scOnline, 0),
+      total: allReasons.reduce((s, r) => s + r.total, 0)
+    };
+    const topReason = allReasons[0];
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head">
+            <div>
+              <h3 class="nui-card-title">📝 Theo Dõi Tiến Độ Xử Lý TK Của QA (Năm 2026)</h3>
+              <div class="nui-card-sub">Nguồn: Sheet <b>TK chuyển QA</b> (gid=1643780377) · Cập nhật trực tiếp qua Google Service Account</div>
+            </div>
+            <button type="button" class="nui-btn-sm nui-btn-primary" onclick="nuiExportQaTicketCsv()">⬇ Xuất CSV Tiến Độ QA</button>
+          </div>
+
+          <div class="nui-kpi-grid" style="margin-bottom:14px">
+            ${kpiCard('🎫 Tổng TK Chuyển QA', n0(mTot.totalTransfer), `Đã xử lý xong: <b style="color:var(--nui-ok)">${n0(mTot.done)}</b> · Đang xử lý: <b style="color:var(--nui-warn)">${n0(mTot.inProgress)}</b> · Chưa xử lý: <b style="color:var(--nui-bad)">${n0(mTot.pending)}</b>`, '#38bdf8')}
+            ${kpiCard('✅ Tỷ Lệ Đã Xử Lý Xong', `${nf(donePct, 1)}%`, `${n0(mTot.done)} / ${n0(mTot.totalTransfer)} ticket đã hoàn tất · Còn tồn <b>${n0(mTot.pending)}</b> chưa xử lý`, donePct >= 50 ? '#10b981' : '#f59e0b', donePct >= 50 ? 'color:var(--nui-ok)' : 'color:var(--nui-warn)')}
+            ${kpiCard('📍 TK Sai Địa Chỉ Offline', n0(rTot.transferred), `SM đã phản hồi: <b style="color:var(--nui-ok)">${n0(rTot.smFeedback)}</b> (${nf(smPct, 1)}%) · QA phản hồi: <b>${n0(rTot.qaFeedback)}</b>`, '#a855f7')}
+            ${kpiCard('🔍 Khai Thác Thông Tin KH', `${n0(reTot.total)} ca`, `SC Online: <b style="color:var(--nui-online)">${n0(reTot.scOnline)}</b> · SC Offline: <b style="color:var(--nui-offline)">${n0(reTot.scOffline)}</b>${topReason ? ` · Top: <b>${n0(topReason.total)} ca</b>` : ''}`, '#f59e0b')}
+          </div>
+
+          <div class="nui-grid-2" style="margin-bottom:14px">
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📊 Tiến Độ Xử Lý TK Chuyển QA Theo Tháng</h4>
+                  <div class="nui-card-sub">So sánh Đã xử lý xong, Đang xử lý &amp; Chưa xử lý (${mRows.length} tháng)</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:285px"><canvas id="nuiChartQaMonthly"></canvas></div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📅 1. ${esc(qa.leftTitle)}</h4>
+                  <div class="nui-card-sub">Chi tiết số lượng chuyển &amp; tiến độ xử lý từng tháng</div>
+                </div>
+              </div>
+              <div class="nui-table-wrap">
+                <table class="nui-table">
+                  <thead>
+                    <tr>
+                      <th class="l">${esc(qa.monthlyHeaders[0] || 'Tháng')}</th>
+                      <th>SL chuyển</th>
+                      <th>Đã xong</th>
+                      <th>Đang xử lý</th>
+                      <th>Chưa xử lý</th>
+                      <th>% Xong</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${mRows.map(r => {
+                      const pct = r.totalTransfer ? (r.done * 100 / r.totalTransfer) : 0;
+                      const chipCls = pct >= 50 ? 'ok' : (pct > 0 ? 'warn' : 'bad');
+                      return `<tr>
+                        <td class="l" style="font-weight:700">${esc(r.label)}</td>
+                        <td style="text-align:center;font-weight:800">${n0(r.totalTransfer)}</td>
+                        <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(r.done)}</td>
+                        <td style="text-align:center;color:var(--nui-warn);font-weight:700">${n0(r.inProgress)}</td>
+                        <td style="text-align:center;color:${r.pending ? 'var(--nui-bad)' : 'var(--nui-mut)'};font-weight:700">${n0(r.pending)}</td>
+                        <td style="text-align:center"><span class="nui-chip ${chipCls}">${nf(pct, 1)}%</span></td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td class="l">Tổng</td>
+                      <td style="text-align:center">${n0(mTot.totalTransfer)}</td>
+                      <td style="text-align:center;color:var(--nui-ok)">${n0(mTot.done)}</td>
+                      <td style="text-align:center;color:var(--nui-warn)">${n0(mTot.inProgress)}</td>
+                      <td style="text-align:center;color:var(--nui-bad)">${n0(mTot.pending)}</td>
+                      <td style="text-align:center">${nf(donePct, 1)}%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="nui-grid-2">
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📍 2. ${esc(qa.rightTitle)}</h4>
+                  <div class="nui-card-sub">Theo dõi phản hồi SM &amp; QA theo từng khu vực / team</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:240px;margin-bottom:10px"><canvas id="nuiChartQaRegion"></canvas></div>
+              <div class="nui-table-wrap">
+                <table class="nui-table">
+                  <thead>
+                    <tr>
+                      <th>STT</th>
+                      <th class="l">${esc(qa.regionHeaders[0] || 'Khu vực')}</th>
+                      <th>SL chuyển</th>
+                      <th>SM phản hồi</th>
+                      <th>QA phản hồi</th>
+                      <th>% SM PH</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rRows.map((r, i) => {
+                      const pct = r.transferred ? (r.smFeedback * 100 / r.transferred) : 0;
+                      const chipCls = pct >= 50 ? 'ok' : (pct > 0 ? 'warn' : 'info');
+                      return `<tr>
+                        <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                        <td class="l" style="font-weight:700">${esc(r.region)}</td>
+                        <td style="text-align:center;font-weight:800">${n0(r.transferred)}</td>
+                        <td style="text-align:center;color:var(--nui-ok);font-weight:700">${n0(r.smFeedback)}</td>
+                        <td style="text-align:center;color:var(--nui-accent);font-weight:700">${n0(r.qaFeedback)}</td>
+                        <td style="text-align:center"><span class="nui-chip ${chipCls}">${r.transferred ? nf(pct, 1) + '%' : '–'}</span></td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td style="text-align:center">∑</td>
+                      <td class="l">Tổng</td>
+                      <td style="text-align:center">${n0(rTot.transferred)}</td>
+                      <td style="text-align:center;color:var(--nui-ok)">${n0(rTot.smFeedback)}</td>
+                      <td style="text-align:center;color:var(--nui-accent)">${n0(rTot.qaFeedback)}</td>
+                      <td style="text-align:center">${nf(smPct, 1)}%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">🔍 3. ${esc(qa.reasonSectionTitle)} (${n0(reTot.total)} ca)</h4>
+                  <div class="nui-card-sub">Phân bổ nguyên nhân giữa SC Offline &amp; SC Online</div>
+                </div>
+                <input id="nuiInp_tab7QaReason" type="text" placeholder="🔍 Lọc nguyên nhân..." value="${esc(NUI_STATE.tab7QaSearch)}" oninput="nuiSetTab7QaSearch(this.value)" style="width:185px;font-size:12px;padding:5px 9px">
+              </div>
+              <div class="nui-table-wrap nui-table-full">
+                <table class="nui-table">
+                  <thead>
+                    <tr>
+                      <th>STT</th>
+                      <th class="l">Nguyên nhân</th>
+                      <th>SC Offline</th>
+                      <th>SC Online</th>
+                      <th>Tổng cộng</th>
+                      <th>Tỷ trọng</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${shownReasons.map((r, i) => {
+                      const pct = reTot.total ? (r.total * 100 / reTot.total) : 0;
+                      return `<tr>
+                        <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
+                        <td class="l" style="white-space:normal;min-width:210px;line-height:1.4;font-weight:600">${esc(r.reason)}</td>
+                        <td style="text-align:center;color:var(--nui-offline);font-weight:700">${r.scOffline ? n0(r.scOffline) : '<span style="color:var(--nui-mut);opacity:0.45">–</span>'}</td>
+                        <td style="text-align:center;color:var(--nui-online);font-weight:700">${r.scOnline ? n0(r.scOnline) : '<span style="color:var(--nui-mut);opacity:0.45">–</span>'}</td>
+                        <td style="text-align:center;font-weight:800">${n0(r.total)}</td>
+                        <td style="text-align:center">${nf(pct, 1)}%</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có nguyên nhân phù hợp</td></tr>'}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td style="text-align:center">∑</td>
+                      <td class="l">Tổng cộng</td>
+                      <td style="text-align:center;color:var(--nui-offline)">${n0(reTot.scOffline)}</td>
+                      <td style="text-align:center;color:var(--nui-online)">${n0(reTot.scOnline)}</td>
+                      <td style="text-align:center">${n0(reTot.total)}</td>
+                      <td style="text-align:center">100,0%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    drawTab7QaCharts(qa);
+  }
+
+  function drawTab7QaCharts(qa) {
+    const mRows = qa.monthlyRows || [];
+    if (mRows.length) {
+      makeNuiChart('nuiChartQaMonthly', {
+        type: 'bar',
+        data: {
+          labels: mRows.map(r => r.label),
+          datasets: [
+            { label: 'Đã xử lý xong', data: mRows.map(r => r.done), backgroundColor: '#10b981', borderRadius: 4 },
+            { label: 'Đang xử lý', data: mRows.map(r => r.inProgress), backgroundColor: '#f59e0b', borderRadius: 4 },
+            { label: 'Chưa xử lý', data: mRows.map(r => r.pending), backgroundColor: '#f43f5e', borderRadius: 4 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'top' } },
+          scales: {
+            x: { stacked: true },
+            y: { stacked: true, beginAtZero: true }
+          }
+        }
+      });
+    } else {
+      destroyNuiChart('nuiChartQaMonthly');
+    }
+
+    const rRows = (qa.regionRows || []).filter(r => r.transferred > 0 || r.smFeedback > 0 || r.qaFeedback > 0);
+    if (rRows.length) {
+      makeNuiChart('nuiChartQaRegion', {
+        type: 'bar',
+        data: {
+          labels: rRows.map(r => r.region),
+          datasets: [
+            { label: 'SL chuyển', data: rRows.map(r => r.transferred), backgroundColor: '#a855f7', borderRadius: 4 },
+            { label: 'SM phản hồi', data: rRows.map(r => r.smFeedback), backgroundColor: '#10b981', borderRadius: 4 },
+            { label: 'QA phản hồi', data: rRows.map(r => r.qaFeedback), backgroundColor: '#38bdf8', borderRadius: 4 }
+          ]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'top' } },
+          scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
+        }
+      });
+    } else {
+      destroyNuiChart('nuiChartQaRegion');
+    }
+  }
+
+  window.nuiSetTab7QaSearch = function (v) {
+    NUI_STATE.tab7QaSearch = v || '';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiExportQaTicketCsv = function () {
+    const qa = NUI_GS_STATE.qaTicketData;
+    if (!qa) return;
+    const lines = [
+      ['THEO DÕI TIẾN ĐỘ XỬ LÝ TK CỦA QA (NĂM 2026)'],
+      [],
+      ['1. ' + qa.leftTitle],
+      ['Tháng', 'Số lượng TK chuyển', 'Đã xử lý xong', 'Đang xử lý', 'Chưa xử lý', 'Tỷ lệ xong (%)']
+    ];
+    (qa.monthlyRows || []).forEach(r => {
+      const pct = r.totalTransfer ? (r.done * 100 / r.totalTransfer).toFixed(1) + '%' : '0.0%';
+      lines.push([r.label, r.totalTransfer, r.done, r.inProgress, r.pending, pct]);
+    });
+    if (qa.monthlyTotal) {
+      const t = qa.monthlyTotal;
+      const pct = t.totalTransfer ? (t.done * 100 / t.totalTransfer).toFixed(1) + '%' : '0.0%';
+      lines.push(['Tổng', t.totalTransfer, t.done, t.inProgress, t.pending, pct]);
+    }
+    lines.push([], ['2. ' + qa.rightTitle], ['Khu vực', 'SL chuyển', 'Số lượng SM phản hồi', 'QA phản hồi']);
+    (qa.regionRows || []).forEach(r => lines.push([r.region, r.transferred, r.smFeedback, r.qaFeedback]));
+    if (qa.regionTotal) lines.push(['Tổng', qa.regionTotal.transferred, qa.regionTotal.smFeedback, qa.regionTotal.qaFeedback]);
+    lines.push([], ['3. ' + qa.reasonSectionTitle], ['Nguyên nhân', 'SC Offline', 'SC Online', 'Tổng cộng']);
+    (qa.reasonRows || []).forEach(r => lines.push([r.reason, r.scOffline, r.scOnline, r.total]));
+    if (qa.reasonTotal) lines.push(['Tổng cộng', qa.reasonTotal.scOffline, qa.reasonTotal.scOnline, qa.reasonTotal.total]);
+
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `theo_doi_tien_do_tk_qa_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
 
   /* ========================================================================
      5. BOOTSTRAP ĐỘC LẬP CHO new_dashboard.html
