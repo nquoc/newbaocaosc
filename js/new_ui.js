@@ -15,11 +15,17 @@
   const CACHE_KEY_NUI_ONLINE_EFF = 'nui_online_eff_monthly_v2';
   const CACHE_KEY_NUI_DATATON_TAB2 = 'nui_dataton_tab2_v1';
   const CACHE_KEY_NUI_MUCTIEU = 'nui_muctieu_sheet46_v1';
+  const CACHE_KEY_NUI_PHANCUNG = 'nui_phancung_offline_v1';
   const MAIN_SPREADSHEET_ID = '1Wghthkrt0A8QQ08gDVSnQO55ix8CGCZHt87qhRcpKEY';
   const OFFLINE_EFF_SPREADSHEET_ID = '11DE5jJZCeGppQhzXyLoMKy2bCLO9DnCqqOErBmIm6YU';
   const OFFLINE_EFF_RANGES = [
     "'Thang 11'!A1:W", // gid=184711837 (Tháng 11)
     "'Thang 12'!A1:W"  // gid=882358320 (Tháng 12)
+  ];
+  const PHANCUNG_SOURCES = [
+    { quarter: 'Q2', label: 'Quý 2 (T4–T6)', range: "'Doanh thu phần cứng Quý 2'!A1:P70", months: [4, 5, 6] },
+    { quarter: 'Q3', label: 'Quý 3 (T7–T9)', range: "'Doanh thu phần cứng Quý 3'!A1:P70", months: [7, 8, 9] },
+    { quarter: 'Q4', label: 'Quý 4 (T10–T12)', range: "'Doanh thu phần cứng Quý 4'!A1:P70", months: [10, 11, 12] }
   ];
   const TIEN_ONLINE_SPREADSHEET_ID = '1hrK6jaADsResGrHDfWEhGpNRsQbwNk4XoCwiWn2eGGU';
   const TIEN_ONLINE_RANGES = [
@@ -129,6 +135,13 @@
       icon: '📝',
       label: 'Tiến độ xử lý TK QA',
       subItems: []
+    },
+    {
+      id: 'phancung_offline',
+      num: 'Tab 8',
+      icon: '💻',
+      label: 'Phần cứng Offline',
+      subItems: []
     }
   ];
 
@@ -203,6 +216,18 @@
     blocks: []
   };
 
+  const NUI_PHANCUNG_STATE = {
+    loaded: false,
+    loading: false,
+    error: '',
+    source: 'none',
+    timeStr: '',
+    quarters: [],
+    months: [],
+    teams: [],
+    staffRows: []
+  };
+
   const NUI_STATE = {
     activeTab: 'quanso',
     expandedTabs: new Set(),
@@ -261,6 +286,10 @@
     tab6Section: 'fnb',
     tab6FnbSearch: '',
     tab7QaSearch: '',
+    tab8PcQuarter: 'all',
+    tab8PcTeam: 'all',
+    tab8PcSearch: '',
+    tab8PcSort: { k: 'total', dir: -1 },
     charts: {}
   };
 
@@ -270,6 +299,7 @@
   window.NUI_ONLINE_EFF_STATE = NUI_ONLINE_EFF_STATE;
   window.NUI_DATATON_STATE = NUI_DATATON_STATE;
   window.NUI_MUCTIEU_STATE = NUI_MUCTIEU_STATE;
+  window.NUI_PHANCUNG_STATE = NUI_PHANCUNG_STATE;
 
   /* ========================================================================
      1. GOOGLE SERVICE ACCOUNT LOADER (100% TRỰC TIẾP TỪ SPREADSHEET CHÍNH)
@@ -1501,6 +1531,350 @@
     return _nuiMucTieuPromise;
   }
 
+  function parseVndNumber(val) {
+    if (val == null || val === '') return 0;
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    const s = String(val).replace(/[₫đVNĐ\s]/gi, '').trim();
+    if (!s || s === '-' || s === '–' || s.toUpperCase().includes('#')) return 0;
+    if (/^-?\d{1,3}(,\d{3})+$/.test(s)) return Number(s.replace(/,/g, '')) || 0;
+    if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, '')) || 0;
+    if (/^-?\d+$/.test(s)) return Number(s) || 0;
+    return 0;
+  }
+
+  function formatVndShort(val) {
+    const num = Number(val || 0);
+    if (!num) return '0';
+    const abs = Math.abs(num);
+    if (abs >= 1e9) return `${(num / 1e9).toFixed(2).replace(/\.?0+$/, '')}B`;
+    if (abs >= 1e6) return `${(num / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+    if (abs >= 1e3) return `${Math.round(num / 1e3)}K`;
+    return String(Math.round(num));
+  }
+
+  function cleanPcScName(rawName) {
+    const s = String(rawName || '').trim();
+    const m = s.match(/^\d+\s*-\s*([^-]+?)(?:\s*-\s*Customer\s*Success.*)?$/i);
+    return m ? m[1].trim() : s;
+  }
+
+  function parsePhanCungQuarterSheet(rows, src) {
+    const safeRows = Array.isArray(rows) ? rows : [];
+    const teamByMonth = {};
+    const monthSet = new Set(src.months);
+
+    // 1. Tim bang tong hop theo Team o cuoi sheet
+    let sumStartIdx = -1;
+    let sumPairCols = []; // Q2: [{ colTeam, colRev, month }]
+    let sumTeamCol = -1;
+    let sumMonthCols = {}; // Q3/Q4: { month: colIdx }
+
+    for (let i = 0; i < safeRows.length; i++) {
+      const r = safeRows[i] || [];
+      const trimmed = r.map(c => String(c || '').trim());
+      const pairCols = [];
+      for (let c = 0; c < trimmed.length - 1; c++) {
+        const tm = trimmed[c].match(/^Team\s*T?(\d+)$/i);
+        const rm = trimmed[c + 1].match(/^Doanh\s*Thu\s*T?(\d+)$/i);
+        if (tm && rm) {
+          const mNum = Number(rm[1] || tm[1]);
+          if (monthSet.has(mNum)) pairCols.push({ colTeam: c, colRev: c + 1, month: mNum });
+        }
+      }
+      if (pairCols.length >= 2) {
+        sumStartIdx = i;
+        sumPairCols = pairCols;
+        break;
+      }
+
+      const exactTeamIdx = trimmed.findIndex(cell => /^Team$/i.test(cell));
+      if (exactTeamIdx >= 0) {
+        const mCols = {};
+        trimmed.forEach((cell, cIdx) => {
+          const rm = cell.match(/^Doanh\s*Thu\s*T?(\d+)$/i);
+          if (rm) {
+            const mNum = Number(rm[1]);
+            if (monthSet.has(mNum)) mCols[mNum] = cIdx;
+          }
+        });
+        if (Object.keys(mCols).length >= 2) {
+          sumStartIdx = i;
+          sumTeamCol = exactTeamIdx;
+          sumMonthCols = mCols;
+          break;
+        }
+      }
+    }
+
+    if (sumStartIdx >= 0) {
+      for (let i = sumStartIdx + 1; i < safeRows.length; i++) {
+        const r = safeRows[i] || [];
+        if (sumPairCols.length) {
+          let foundAny = false;
+          sumPairCols.forEach(({ colTeam, colRev, month }) => {
+            const tName = String(r[colTeam] || '').trim();
+            if (!tName || /^tổng$/i.test(tName)) return;
+            foundAny = true;
+            if (!teamByMonth[tName]) teamByMonth[tName] = {};
+            teamByMonth[tName][month] = parseVndNumber(r[colRev]);
+          });
+          if (!foundAny) break;
+        } else {
+          const tName = String(r[sumTeamCol] || '').trim();
+          if (!tName || /^tổng$/i.test(tName)) break;
+          if (!teamByMonth[tName]) teamByMonth[tName] = {};
+          src.months.forEach(m => {
+            const colIdx = sumMonthCols[m];
+            teamByMonth[tName][m] = colIdx != null ? parseVndNumber(r[colIdx]) : 0;
+          });
+        }
+      }
+    }
+
+    // Loai bo team khong co doanh thu trong ca quy (vd Dao Van Tuan: 0 | 0 | 0)
+    Object.keys(teamByMonth).forEach(tName => {
+      const sum = src.months.reduce((s, m) => s + (teamByMonth[tName][m] || 0), 0);
+      if (sum <= 0) delete teamByMonth[tName];
+    });
+
+    // 2. Parse chi tiet SC theo Coacher & Thang
+    let hdrIdx = -1;
+    let extIdx = 1;
+    let nameIdx = 2;
+    let areaIdx = 3;
+    let levelIdx = 4;
+    let coacherIdx = 5;
+    const staffMonthCols = {};
+
+    for (let i = 0; i < Math.min(safeRows.length, 10); i++) {
+      const r = (safeRows[i] || []).map(c => String(c || '').trim());
+      if (r.some(c => /^Tên\s*SC$/i.test(c)) && r.some(c => /^Coacher$/i.test(c))) {
+        hdrIdx = i;
+        r.forEach((cell, cIdx) => {
+          if (/^Đầu\s*số$/i.test(cell)) extIdx = cIdx;
+          else if (/^Tên\s*SC$/i.test(cell)) nameIdx = cIdx;
+          else if (/^Khu\s*vực$/i.test(cell)) areaIdx = cIdx;
+          else if (/^Level$/i.test(cell)) levelIdx = cIdx;
+          else if (/^Coacher$/i.test(cell)) coacherIdx = cIdx;
+          else {
+            const mm = cell.match(/^Tháng\s*(\d+)$/i);
+            if (mm) {
+              const mNum = Number(mm[1]);
+              if (monthSet.has(mNum)) staffMonthCols[mNum] = cIdx;
+            }
+          }
+        });
+        break;
+      }
+    }
+
+    const staffList = [];
+    if (hdrIdx >= 0) {
+      const limitIdx = sumStartIdx > hdrIdx ? sumStartIdx : safeRows.length;
+      for (let i = hdrIdx + 1; i < limitIdx; i++) {
+        const r = safeRows[i] || [];
+        const rawExt = String(r[extIdx] || '').trim();
+        const rawName = String(r[nameIdx] || '').trim();
+        const coacher = String(r[coacherIdx] || '').trim();
+        if (/^tổng$/i.test(coacher) || /^team/i.test(coacher)) break;
+        if (!rawName || /^\d+$/.test(rawName) || /^https?:/i.test(rawName)) continue;
+        const scName = cleanPcScName(rawName);
+        if (!scName) continue;
+
+        const monthsRev = {};
+        let totalQuarterRev = 0;
+        src.months.forEach((m, mOrder) => {
+          const colIdx = staffMonthCols[m];
+          if (colIdx == null) {
+            monthsRev[m] = 0;
+            return;
+          }
+          let val = r[colIdx];
+          // Xu ly dong bi chen trung ten Coacher o cot thang dau (vd 8456 Nguyen Viet Anh Q3)
+          if (mOrder === 0 && coacher && String(val || '').trim() === coacher) {
+            val = r[colIdx + 1];
+          }
+          const num = parseVndNumber(val);
+          monthsRev[m] = num;
+          totalQuarterRev += num;
+        });
+
+        staffList.push({
+          ext: rawExt,
+          name: scName,
+          area: String(r[areaIdx] || '').trim(),
+          level: String(r[levelIdx] || '').trim(),
+          coacher: coacher || 'Khác',
+          quarter: src.quarter,
+          monthsRev,
+          totalQuarterRev
+        });
+      }
+    }
+
+    const teamsInQuarter = Object.keys(teamByMonth);
+    const monthTotals = {};
+    let quarterTotal = 0;
+    src.months.forEach(m => {
+      const tSum = teamsInQuarter.reduce((s, t) => s + (teamByMonth[t][m] || 0), 0);
+      monthTotals[m] = tSum;
+      quarterTotal += tSum;
+    });
+
+    return {
+      quarter: src.quarter,
+      label: src.label,
+      months: src.months.slice(),
+      teamByMonth,
+      monthTotals,
+      quarterTotal,
+      staffList
+    };
+  }
+
+  function applyPhanCungValueRanges(valueRanges, source, timeStr) {
+    const quarters = PHANCUNG_SOURCES.map((src, idx) => {
+      const vals = Array.isArray(valueRanges) && valueRanges[idx] && Array.isArray(valueRanges[idx].values)
+        ? valueRanges[idx].values
+        : [];
+      return parsePhanCungQuarterSheet(vals, src);
+    });
+
+    const preferredOrder = ['Nguyễn Ái Quốc', 'Trần Việt Anh', 'Đặng Quốc Tiến'];
+    const foundTeams = new Set();
+    quarters.forEach(q => Object.keys(q.teamByMonth).forEach(t => foundTeams.add(t)));
+    const teams = [
+      ...preferredOrder.filter(t => foundTeams.has(t)),
+      ...[...foundTeams].filter(t => !preferredOrder.includes(t)).sort((a, b) => a.localeCompare(b, 'vi'))
+    ];
+
+    const months = [];
+    quarters.forEach(q => {
+      q.months.forEach(m => {
+        const byTeam = {};
+        let totalRev = 0;
+        teams.forEach(t => {
+          const rev = (q.teamByMonth[t] && q.teamByMonth[t][m]) || 0;
+          byTeam[t] = rev;
+          totalRev += rev;
+        });
+        months.push({
+          monthNum: m,
+          label: `T${m}`,
+          fullLabel: `Tháng ${m}/2026`,
+          quarter: q.quarter,
+          byTeam,
+          totalRev
+        });
+      });
+    });
+
+    const isValidPcAreaCode = a => /^[A-ZĐ]{2,4}$/.test(String(a || '').trim());
+    const staffMap = new Map();
+    quarters.forEach(q => {
+      q.staffList.forEach(st => {
+        const key = `${st.ext}|${st.name.toLowerCase()}`;
+        const cleanArea = isValidPcAreaCode(st.area) ? st.area.trim() : '';
+        if (!staffMap.has(key)) {
+          staffMap.set(key, {
+            ext: st.ext,
+            name: st.name,
+            area: cleanArea,
+            level: st.level,
+            coacher: st.coacher,
+            coachers: new Set(st.coacher ? [st.coacher] : []),
+            qRev: { Q2: 0, Q3: 0, Q4: 0 },
+            monthsRev: {},
+            total: 0
+          });
+        }
+        const entry = staffMap.get(key);
+        if (cleanArea) entry.area = cleanArea;
+        if (st.level) entry.level = st.level;
+        if (st.coacher) {
+          entry.coacher = st.coacher;
+          entry.coachers.add(st.coacher);
+        }
+        entry.qRev[q.quarter] = (entry.qRev[q.quarter] || 0) + st.totalQuarterRev;
+        Object.keys(st.monthsRev).forEach(mStr => {
+          const m = Number(mStr);
+          entry.monthsRev[m] = (entry.monthsRev[m] || 0) + (st.monthsRev[m] || 0);
+        });
+        entry.total += st.totalQuarterRev;
+      });
+    });
+
+    const staffRows = [...staffMap.values()].map(st => ({
+      ...st,
+      coachers: [...st.coachers],
+      activeMonths: Object.values(st.monthsRev).filter(v => v > 0).length
+    }));
+
+    NUI_PHANCUNG_STATE.quarters = quarters;
+    NUI_PHANCUNG_STATE.months = months;
+    NUI_PHANCUNG_STATE.teams = teams;
+    NUI_PHANCUNG_STATE.staffRows = staffRows;
+    NUI_PHANCUNG_STATE.loaded = true;
+    NUI_PHANCUNG_STATE.error = '';
+    NUI_PHANCUNG_STATE.source = source;
+    NUI_PHANCUNG_STATE.timeStr = timeStr || '';
+  }
+
+  let _nuiPhanCungPromise = null;
+
+  async function loadPhanCungOfflineGoogleSheets(forceReload = false) {
+    if (!forceReload && !NUI_PHANCUNG_STATE.loaded) {
+      try {
+        const db = await openDB();
+        const cached = await new Promise(resolve => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(CACHE_KEY_NUI_PHANCUNG);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (cached && Array.isArray(cached.valueRanges)) {
+          applyPhanCungValueRanges(cached.valueRanges, 'cache', cached.timeStr || '');
+          if (NUI_STATE.activeTab === 'phancung_offline') scheduleNewUiRefresh();
+        }
+      } catch (e) {}
+    }
+
+    if (_nuiPhanCungPromise) return _nuiPhanCungPromise;
+    NUI_PHANCUNG_STATE.loading = true;
+    if (NUI_STATE.activeTab === 'phancung_offline') scheduleNewUiRefresh();
+
+    _nuiPhanCungPromise = (async () => {
+      try {
+        const ranges = PHANCUNG_SOURCES.map(s => s.range);
+        const json = await fetchGoogleSheetsBatchGet(OFFLINE_EFF_SPREADSHEET_ID, ranges, false);
+        if (!json || !Array.isArray(json.valueRanges)) {
+          throw new Error('Phản hồi Google Sheets Phần cứng Offline không hợp lệ.');
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+        applyPhanCungValueRanges(json.valueRanges, 'live', timeStr);
+
+        try {
+          const db = await openDB();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({ valueRanges: json.valueRanges, savedAt: Date.now(), timeStr }, CACHE_KEY_NUI_PHANCUNG);
+        } catch (e) {}
+
+        if (NUI_STATE.activeTab === 'phancung_offline') scheduleNewUiRefresh();
+      } catch (err) {
+        console.error('[Tab 8 Phần cứng Offline Error]:', err);
+        NUI_PHANCUNG_STATE.error = err.message || 'Lỗi đọc sheet Doanh thu phần cứng';
+        if (NUI_STATE.activeTab === 'phancung_offline') scheduleNewUiRefresh();
+      } finally {
+        NUI_PHANCUNG_STATE.loading = false;
+        _nuiPhanCungPromise = null;
+      }
+    })();
+
+    return _nuiPhanCungPromise;
+  }
+
   /* ========================================================================
      3. SIDEBAR NAVIGATION, HEADER & THEME
      ======================================================================== */
@@ -1661,6 +2035,9 @@
         loadAtcOffline(false, true);
       }
     }
+    if (tabId === 'phancung_offline' && !NUI_PHANCUNG_STATE.loaded && !NUI_PHANCUNG_STATE.loading) {
+      loadPhanCungOfflineGoogleSheets(false);
+    }
 
     renderActiveNewUiTab();
     nuiToggleMobileMenu(false);
@@ -1697,7 +2074,7 @@
     const btn = $('nuiReloadBtn');
     if (btn) btn.disabled = true;
     try {
-      const tasks = [loadNewUiGoogleSheets(true), loadOfflineEffGoogleSheets(true), loadTienOnlineGoogleSheets(true), loadOnlineEffGoogleSheets(true), loadDataTonTab2GoogleSheets(true), loadMucTieuGoogleSheets(true)];
+      const tasks = [loadNewUiGoogleSheets(true), loadOfflineEffGoogleSheets(true), loadTienOnlineGoogleSheets(true), loadOnlineEffGoogleSheets(true), loadDataTonTab2GoogleSheets(true), loadMucTieuGoogleSheets(true), loadPhanCungOfflineGoogleSheets(true)];
       if (typeof loadTiepTrienKhaiData === 'function') tasks.push(loadTiepTrienKhaiData(true, true));
       if (typeof loadAtcOffline === 'function') tasks.push(loadAtcOffline(true, true));
       await Promise.allSettled(tasks);
@@ -1725,6 +2102,11 @@
     if (id === 'nuiChartOnlineEffHourly') return Number(val) > 0 ? Number(val).toFixed(1) : '';
     if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
     if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
+    if (id === 'nuiChartPcMonthlyTrend' || id === 'nuiChartPcQuarterlyTeam' || id === 'nuiChartPcTopStaff') return Number(val) > 0 ? formatVndShort(val) : '';
+    if (id === 'nuiChartPcGrowthMoM') {
+      const v = Number(val);
+      return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
+    }
     return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(2)));
   }
 
@@ -1919,6 +2301,7 @@
     else if (t === 'activemuctieu') renderTab4ActiveMucTieuImpact(body);
     else if (t === 'tieptrienkhai') renderTab6TiepTrienKhai(body);
     else if (t === 'qa_tiendo') renderTab7QaTicket(body);
+    else if (t === 'phancung_offline') renderTab8PhanCungOffline(body);
 
     if (provScrollTop && $('nuiProvMselList')) {
       $('nuiProvMselList').scrollTop = provScrollTop;
@@ -6451,6 +6834,655 @@
   };
 
   /* ========================================================================
+     TAB 8: DOANH THU PHẦN CỨNG OFFLINE (Quý 2, Quý 3, Quý 4)
+     ======================================================================== */
+  const PC_TEAM_COLORS = {
+    'Nguyễn Ái Quốc': '#38bdf8',
+    'Trần Việt Anh': '#a855f7',
+    'Đặng Quốc Tiến': '#f59e0b'
+  };
+  const PC_FALLBACK_COLORS = ['#10b981', '#ec4899', '#6366f1', '#14b8a6'];
+
+  function pcTeamColor(team, idx) {
+    return PC_TEAM_COLORS[team] || PC_FALLBACK_COLORS[idx % PC_FALLBACK_COLORS.length];
+  }
+
+  function pcCalcGrowthPct(cur, prev) {
+    if (!prev || prev <= 0) return null;
+    return ((cur - prev) * 100) / prev;
+  }
+
+  function pcFormatGrowthChip(pct) {
+    if (pct == null || isNaN(pct)) return '<span style="color:var(--nui-mut);font-size:11px">–</span>';
+    const cls = pct > 0.05 ? 'ok' : (pct < -0.05 ? 'bad' : 'info');
+    const arrow = pct > 0.05 ? '▲ ' : (pct < -0.05 ? '▼ ' : '');
+    return `<span class="nui-chip ${cls}">${arrow}${pct > 0 ? '+' : ''}${nf(pct, 1)}%</span>`;
+  }
+
+  function pcQuarterSummary(quarters, activeTeams) {
+    return quarters.map(q => {
+      const byTeam = {};
+      let total = 0;
+      activeTeams.forEach(t => {
+        const rev = q.months.reduce((s, m) => s + ((q.teamByMonth[t] && q.teamByMonth[t][m]) || 0), 0);
+        byTeam[t] = rev;
+        total += rev;
+      });
+      return { quarter: q.quarter, label: q.label, byTeam, total };
+    });
+  }
+
+  function renderTab8PhanCungOffline(body) {
+    const pc = NUI_PHANCUNG_STATE;
+    if (!pc.loaded) {
+      if (pc.loading || !pc.error) {
+        body.innerHTML = loadingCard('Đang tải dữ liệu Doanh thu phần cứng Quý 2, Quý 3, Quý 4 qua Google Service Account…');
+        return;
+      }
+      body.innerHTML = missingDataCard(
+        'Doanh thu Phần cứng Offline (Quý 2 – Quý 4)',
+        pc.error || 'Chưa đọc được dữ liệu doanh thu phần cứng Offline.',
+        'Kiểm tra quyền Service Account và tên 3 sheet "Doanh thu phần cứng Quý 2/3/4" trong spreadsheet Offline.'
+      );
+      return;
+    }
+
+    const allTeams = pc.teams || [];
+    const selQ = ['all', 'Q2', 'Q3', 'Q4'].includes(NUI_STATE.tab8PcQuarter) ? NUI_STATE.tab8PcQuarter : 'all';
+    const selTeam = (NUI_STATE.tab8PcTeam === 'all' || allTeams.includes(NUI_STATE.tab8PcTeam)) ? NUI_STATE.tab8PcTeam : 'all';
+    const activeTeams = selTeam === 'all' ? allTeams : [selTeam];
+
+    const filteredMonths = (pc.months || []).filter(m => selQ === 'all' || m.quarter === selQ).map(m => {
+      const scopeRev = activeTeams.reduce((s, t) => s + (m.byTeam[t] || 0), 0);
+      return { ...m, scopeRev };
+    });
+
+    // Tinh tang truong MoM theo chuoi thang day du de ngay ca khi loc 1 quy van tinh duoc T7 vs T6, T10 vs T9
+    const allMonthsWithScope = (pc.months || []).map(m => ({
+      ...m,
+      scopeRev: activeTeams.reduce((s, t) => s + (m.byTeam[t] || 0), 0)
+    }));
+    const momByMonthNum = {};
+    allMonthsWithScope.forEach((m, idx) => {
+      const prev = idx > 0 ? allMonthsWithScope[idx - 1] : null;
+      const byTeamPct = {};
+      allTeams.forEach(t => {
+        const curV = m.byTeam[t] || 0;
+        const prevV = prev ? (prev.byTeam[t] || 0) : 0;
+        // Chi tinh % khi ca thang nay va thang truoc deu co doanh thu (>0) de tranh -100% khi team gop sang Q4
+        byTeamPct[t] = (curV > 0 && prevV > 0) ? pcCalcGrowthPct(curV, prevV) : (prev && prevV > 0 && curV === 0 && m.quarter !== 'Q4' ? -100 : null);
+      });
+      momByMonthNum[m.monthNum] = {
+        totalPct: prev ? pcCalcGrowthPct(m.scopeRev, prev.scopeRev) : null,
+        diff: prev ? (m.scopeRev - prev.scopeRev) : null,
+        byTeamPct
+      };
+    });
+
+    const qSummaries = pcQuarterSummary(pc.quarters || [], activeTeams);
+    const totalRev = filteredMonths.reduce((s, m) => s + m.scopeRev, 0);
+    const q2Row = qSummaries.find(q => q.quarter === 'Q2') || { total: 0, byTeam: {} };
+    const q3Row = qSummaries.find(q => q.quarter === 'Q3') || { total: 0, byTeam: {} };
+    const q4Row = qSummaries.find(q => q.quarter === 'Q4') || { total: 0, byTeam: {} };
+    const q3VsQ2 = pcCalcGrowthPct(q3Row.total, q2Row.total);
+    const q4VsQ3 = pcCalcGrowthPct(q4Row.total, q3Row.total);
+    const q4VsQ2 = pcCalcGrowthPct(q4Row.total, q2Row.total);
+
+    const bestMonth = filteredMonths.reduce((best, m) => (!best || m.scopeRev > best.scopeRev ? m : best), null);
+    const teamTotals = allTeams.map(t => ({
+      team: t,
+      rev: filteredMonths.reduce((s, m) => s + (m.byTeam[t] || 0), 0)
+    })).sort((a, b) => b.rev - a.rev);
+    const topTeam = teamTotals[0] || { team: '–', rev: 0 };
+    const scopeShareTotal = filteredMonths.reduce((s, m) => s + m.totalRev, 0);
+
+    // Filter SC theo Team, Quy, Tim kiem
+    const qStr = (NUI_STATE.tab8PcSearch || '').trim().toLowerCase();
+    const visibleMonthNums = filteredMonths.map(m => m.monthNum);
+    const scopedStaff = (pc.staffRows || []).map(st => {
+      const scopeRev = visibleMonthNums.reduce((s, m) => s + (st.monthsRev[m] || 0), 0);
+      const scopeActiveMonths = visibleMonthNums.filter(m => (st.monthsRev[m] || 0) > 0).length;
+      return { ...st, scopeRev, scopeActiveMonths };
+    }).filter(st => {
+      if (selTeam !== 'all' && st.coacher !== selTeam && !(st.coachers || []).includes(selTeam)) return false;
+      if (selQ !== 'all' && st.qRev[selQ] <= 0 && st.scopeRev <= 0) return false;
+      if (qStr) {
+        const hay = `${st.ext} ${st.name} ${st.area} ${st.coacher} ${st.level}`.toLowerCase();
+        if (!hay.includes(qStr)) return false;
+      }
+      return true;
+    });
+
+    const activeScCount = scopedStaff.filter(st => st.scopeRev > 0).length;
+    const avgPerActiveSc = activeScCount ? (totalRev / activeScCount) : 0;
+
+    const sortCfg = NUI_STATE.tab8PcSort || { k: 'total', dir: -1 };
+    const dir = sortCfg.dir === 1 ? 1 : -1;
+    scopedStaff.sort((a, b) => {
+      const k = sortCfg.k;
+      if (k === 'name' || k === 'area' || k === 'coacher' || k === 'ext') {
+        return dir * String(a[k] || '').localeCompare(String(b[k] || ''), 'vi');
+      }
+      if (k === 'Q2' || k === 'Q3' || k === 'Q4') {
+        return dir * ((a.qRev[k] || 0) - (b.qRev[k] || 0)) || (b.scopeRev - a.scopeRev);
+      }
+      if (k === 'activeMonths') {
+        return dir * (a.scopeActiveMonths - b.scopeActiveMonths) || (b.scopeRev - a.scopeRev);
+      }
+      return dir * (a.scopeRev - b.scopeRev) || a.name.localeCompare(b.name, 'vi');
+    });
+
+    const sortTh = (k, label, alignLeft = false) => {
+      const active = sortCfg.k === k;
+      const arrow = active ? (sortCfg.dir === 1 ? '▲' : '▼') : '⇅';
+      return `<th class="${alignLeft ? 'l' : ''}" style="cursor:pointer;user-select:none;white-space:nowrap" onclick="nuiSortTab8Staff('${k}')">${esc(label)} <span style="opacity:${active ? 1 : 0.45};font-size:10px">${arrow}</span></th>`;
+    };
+
+    const kpiGrowthMain = selQ === 'all'
+      ? (q4VsQ2 != null ? `${q4VsQ2 >= 0 ? '+' : ''}${nf(q4VsQ2, 1)}%` : (q3VsQ2 != null ? `${q3VsQ2 >= 0 ? '+' : ''}${nf(q3VsQ2, 1)}%` : '–'))
+      : (() => {
+          const firstM = filteredMonths[0];
+          const lastM = filteredMonths[filteredMonths.length - 1];
+          const g = (firstM && lastM && firstM.scopeRev > 0) ? pcCalcGrowthPct(lastM.scopeRev, firstM.scopeRev) : null;
+          return g != null ? `${g >= 0 ? '+' : ''}${nf(g, 1)}%` : '–';
+        })();
+
+    const kpiGrowthSub = selQ === 'all'
+      ? `Q3 vs Q2: <b>${q3VsQ2 != null ? (q3VsQ2 >= 0 ? '+' : '') + nf(q3VsQ2, 1) + '%' : '–'}</b> · Q4 vs Q3: <b>${q4VsQ3 != null ? (q4VsQ3 >= 0 ? '+' : '') + nf(q4VsQ3, 1) + '%' : (selTeam === 'Đặng Quốc Tiến' ? 'Gộp team Q4' : '–')}</b>`
+      : filteredMonths.map(m => {
+          const mm = momByMonthNum[m.monthNum];
+          return `${m.label}: <b>${mm && mm.totalPct != null ? (mm.totalPct >= 0 ? '+' : '') + nf(mm.totalPct, 1) + '%' : '–'}</b>`;
+        }).join(' · ');
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
+            <div>
+              <h3 class="nui-card-title">💻 Thống Kê Doanh Thu Phần Cứng Offline (Quý 2 – Quý 3 – Quý 4)</h3>
+              <div class="nui-card-sub">Nguồn: Spreadsheet Offline (chỉ đọc · Q2 T4–T6, Q3 T7–T9, Q4 T10–T12) · Cập nhật lúc ${esc(pc.timeStr || '–')}</div>
+            </div>
+            <button type="button" class="nui-btn-sm nui-btn-primary" onclick="nuiExportPhanCungCsv()">⬇ Xuất CSV Phần Cứng</button>
+          </div>
+
+          <div class="nui-subbar" style="margin-bottom:14px;flex-wrap:wrap;gap:8px">
+            <div class="nui-seg-group">
+              <button type="button" class="nui-seg-btn is-offline${selQ === 'all' ? ' active' : ''}" onclick="nuiSetTab8Quarter('all')">📅 Tất cả Quý (T4–T12)</button>
+              <button type="button" class="nui-seg-btn is-offline${selQ === 'Q2' ? ' active' : ''}" onclick="nuiSetTab8Quarter('Q2')">Quý 2 (T4–T6)</button>
+              <button type="button" class="nui-seg-btn is-offline${selQ === 'Q3' ? ' active' : ''}" onclick="nuiSetTab8Quarter('Q3')">Quý 3 (T7–T9)</button>
+              <button type="button" class="nui-seg-btn is-offline${selQ === 'Q4' ? ' active' : ''}" onclick="nuiSetTab8Quarter('Q4')">Quý 4 (T10–T12)</button>
+            </div>
+            <div class="nui-seg-group">
+              <button type="button" class="nui-seg-btn is-online${selTeam === 'all' ? ' active' : ''}" onclick="nuiSetTab8Team('all')">👥 Tất cả Team (${allTeams.length})</button>
+              ${allTeams.map(t => `<button type="button" class="nui-seg-btn is-online${selTeam === t ? ' active' : ''}" onclick="nuiSetTab8Team('${esc(t)}')">${esc(t)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div class="nui-kpi-grid" style="margin-bottom:14px">
+            ${kpiCard(
+              `💰 Tổng Doanh Thu ${selQ === 'all' ? 'Q2–Q4' : selQ}${selTeam !== 'all' ? ` · ${selTeam}` : ''}`,
+              `${n0(totalRev)} đ`,
+              selQ === 'all'
+                ? `Q2: <b>${formatVndShort(q2Row.total)}</b> · Q3: <b>${formatVndShort(q3Row.total)}</b> · Q4: <b>${formatVndShort(q4Row.total)}</b>`
+                : filteredMonths.map(m => `${m.label}: <b>${formatVndShort(m.scopeRev)}</b>`).join(' · '),
+              '#38bdf8'
+            )}
+            ${kpiCard(
+              selQ === 'all' ? '📈 Tăng Trưởng Q4 vs Q2' : `📈 Tăng Trưởng Đầu→Cuối ${selQ}`,
+              kpiGrowthMain,
+              kpiGrowthSub,
+              '#10b981',
+              String(kpiGrowthMain).startsWith('-') ? 'color:var(--nui-bad)' : 'color:var(--nui-ok)'
+            )}
+            ${kpiCard(
+              '🏆 Tháng Đỉnh & Team Dẫn Đầu',
+              bestMonth ? `${bestMonth.label}: ${formatVndShort(bestMonth.scopeRev)}` : '–',
+              `${selTeam === 'all' ? `Top Team: <b>${esc(topTeam.team)}</b> (${scopeShareTotal ? nf(topTeam.rev * 100 / scopeShareTotal, 1) : '0.0'}%)` : `Team ${esc(selTeam)} chiếm <b>${scopeShareTotal ? nf(totalRev * 100 / scopeShareTotal, 1) : '0.0'}%</b> Offline`}`,
+              '#a855f7'
+            )}
+            ${kpiCard(
+              '👤 Nhân Sự Phát Sinh Doanh Thu',
+              `${activeScCount} / ${scopedStaff.length} SC`,
+              `TB mỗi SC có doanh thu: <b>${n0(Math.round(avgPerActiveSc))} đ</b>`,
+              '#f59e0b'
+            )}
+          </div>
+
+          <div class="nui-grid-2" style="margin-bottom:14px">
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📈 Doanh Thu Phần Cứng Theo Tháng &amp; Team</h4>
+                  <div class="nui-card-sub">Đường theo từng Team (Coacher) &amp; cột nền Tổng doanh thu tháng</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:300px"><canvas id="nuiChartPcMonthlyTrend"></canvas></div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">🚀 Tốc Độ Tăng Trưởng Theo Tháng (% MoM) Theo Team</h4>
+                  <div class="nui-card-sub">Biến động % doanh thu so với tháng liền trước của từng Team</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:300px"><canvas id="nuiChartPcGrowthMoM"></canvas></div>
+            </div>
+          </div>
+
+          <div class="nui-grid-2" style="margin-bottom:14px">
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">🏢 So Sánh Doanh Thu Theo Quý &amp; Team</h4>
+                  <div class="nui-card-sub">Quy mô đóng góp của từng Team qua Quý 2, Quý 3, Quý 4</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:285px"><canvas id="nuiChartPcQuarterlyTeam"></canvas></div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">🏆 Top 10 SC Doanh Thu Phần Cứng Cao Nhất</h4>
+                  <div class="nui-card-sub">Xếp hạng nhân sự theo phạm vi Quý &amp; Team đang chọn (tô màu theo Team)</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:285px"><canvas id="nuiChartPcTopStaff"></canvas></div>
+            </div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface);margin-bottom:14px">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">📊 Tổng Hợp Doanh Thu Quý &amp; Tăng Trưởng QoQ Theo Team</h4>
+                <div class="nui-card-sub">Lưu ý: Team Đặng Quốc Tiến gộp cơ cấu về Team Nguyễn Ái Quốc từ Quý 4</div>
+              </div>
+            </div>
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead>
+                  <tr>
+                    <th class="l">Team (Coacher)</th>
+                    <th>Quý 2</th>
+                    <th>Quý 3</th>
+                    <th>% Q3/Q2</th>
+                    <th>Quý 4</th>
+                    <th>% Q4/Q3</th>
+                    <th>Tổng Q2–Q4</th>
+                    <th>Tỷ trọng</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${activeTeams.map((t, idx) => {
+                    const v2 = q2Row.byTeam[t] || 0;
+                    const v3 = q3Row.byTeam[t] || 0;
+                    const v4 = q4Row.byTeam[t] || 0;
+                    const sumT = v2 + v3 + v4;
+                    const allQTotal = q2Row.total + q3Row.total + q4Row.total;
+                    const g32 = pcCalcGrowthPct(v3, v2);
+                    const g43 = (v4 > 0 && v3 > 0) ? pcCalcGrowthPct(v4, v3) : null;
+                    const col = pcTeamColor(t, idx);
+                    return `<tr>
+                      <td class="l" style="font-weight:700"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${col};margin-right:6px"></span>${esc(t)}</td>
+                      <td style="text-align:right;font-weight:600">${v2 ? n0(v2) : '–'}</td>
+                      <td style="text-align:right;font-weight:600">${v3 ? n0(v3) : '–'}</td>
+                      <td style="text-align:center">${pcFormatGrowthChip(g32)}</td>
+                      <td style="text-align:right;font-weight:600">${v4 ? n0(v4) : '<span style="color:var(--nui-mut);font-size:11px">Gộp team</span>'}</td>
+                      <td style="text-align:center">${v4 > 0 ? pcFormatGrowthChip(g43) : '<span style="color:var(--nui-mut);font-size:11px">–</span>'}</td>
+                      <td style="text-align:right;font-weight:800;color:var(--nui-accent)">${n0(sumT)}</td>
+                      <td style="text-align:center;font-weight:700">${allQTotal ? nf(sumT * 100 / allQTotal, 1) : '0.0'}%</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td class="l">Tổng cộng</td>
+                    <td style="text-align:right">${n0(q2Row.total)}</td>
+                    <td style="text-align:right">${n0(q3Row.total)}</td>
+                    <td style="text-align:center">${pcFormatGrowthChip(q3VsQ2)}</td>
+                    <td style="text-align:right">${n0(q4Row.total)}</td>
+                    <td style="text-align:center">${pcFormatGrowthChip(q4VsQ3)}</td>
+                    <td style="text-align:right">${n0(q2Row.total + q3Row.total + q4Row.total)}</td>
+                    <td style="text-align:center">100,0%</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface);margin-bottom:14px">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">📅 Chi Tiết Doanh Thu &amp; Tăng Trưởng Từng Tháng Theo Team</h4>
+                <div class="nui-card-sub">Hiển thị ${filteredMonths.length} tháng (${filteredMonths.map(m => m.label).join(', ')}) · So sánh % MoM với tháng trước</div>
+              </div>
+            </div>
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead>
+                  <tr>
+                    <th class="l">Tháng</th>
+                    <th>Quý</th>
+                    ${activeTeams.map(t => `<th>${esc(t)}</th><th>% MoM</th>`).join('')}
+                    <th>Tổng Tháng</th>
+                    <th>Chênh Lệch</th>
+                    <th>% MoM Tổng</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredMonths.map(m => {
+                    const mm = momByMonthNum[m.monthNum] || { totalPct: null, diff: null, byTeamPct: {} };
+                    return `<tr>
+                      <td class="l" style="font-weight:700">${esc(m.fullLabel)}</td>
+                      <td style="text-align:center"><span class="nui-chip info">${esc(m.quarter)}</span></td>
+                      ${activeTeams.map(t => {
+                        const val = m.byTeam[t] || 0;
+                        const pct = mm.byTeamPct[t];
+                        return `<td style="text-align:right;font-weight:600">${val ? n0(val) : '<span style="color:var(--nui-mut)">–</span>'}</td>
+                                <td style="text-align:center">${pcFormatGrowthChip(pct)}</td>`;
+                      }).join('')}
+                      <td style="text-align:right;font-weight:800">${n0(m.scopeRev)}</td>
+                      <td style="text-align:right;color:${mm.diff == null ? 'var(--nui-mut)' : (mm.diff >= 0 ? 'var(--nui-ok)' : 'var(--nui-bad)')};font-weight:600">${mm.diff == null ? '–' : `${mm.diff > 0 ? '+' : ''}${n0(mm.diff)}`}</td>
+                      <td style="text-align:center">${pcFormatGrowthChip(mm.totalPct)}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td class="l">Tổng giai đoạn</td>
+                    <td style="text-align:center">${esc(selQ === 'all' ? 'Q2–Q4' : selQ)}</td>
+                    ${activeTeams.map(t => {
+                      const sumT = filteredMonths.reduce((s, m) => s + (m.byTeam[t] || 0), 0);
+                      return `<td style="text-align:right">${n0(sumT)}</td><td style="text-align:center">${totalRev ? nf(sumT * 100 / totalRev, 1) + '%' : '–'}</td>`;
+                    }).join('')}
+                    <td style="text-align:right">${n0(totalRev)}</td>
+                    <td></td>
+                    <td style="text-align:center">100,0%</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head" style="flex-wrap:wrap;gap:8px">
+              <div>
+                <h4 class="nui-card-title">👥 Chi Tiết Doanh Thu Phần Cứng Theo Nhân Sự (${scopedStaff.length} SC)</h4>
+                <div class="nui-card-sub">Bấm vào tiêu đề cột để sắp xếp · Tích hợp số liệu từ Quý 2, Quý 3, Quý 4</div>
+              </div>
+              <input id="nuiInp_tab8PcSearch" type="text" placeholder="🔍 Tìm mã, tên SC, tỉnh, team..." value="${esc(NUI_STATE.tab8PcSearch)}" oninput="nuiSetTab8Search(this.value)" style="width:230px;font-size:12px;padding:6px 10px">
+            </div>
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    ${sortTh('ext', 'Đầu số')}
+                    ${sortTh('name', 'Tên SC', true)}
+                    ${sortTh('area', 'KV')}
+                    ${sortTh('coacher', 'Team / Coacher', true)}
+                    ${sortTh('Q2', 'Quý 2')}
+                    ${sortTh('Q3', 'Quý 3')}
+                    ${sortTh('Q4', 'Quý 4')}
+                    ${sortTh('activeMonths', 'Số tháng')}
+                    ${sortTh('total', selQ === 'all' ? 'Tổng Q2–Q4' : `Tổng ${selQ}`)}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${scopedStaff.map((st, idx) => `<tr>
+                    <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                    <td style="text-align:center;font-weight:700">${esc(st.ext || '–')}</td>
+                    <td class="l" style="font-weight:700">${esc(st.name)}${st.level ? ` <span style="font-size:10px;color:var(--nui-mut);font-weight:500">(${esc(st.level)})</span>` : ''}</td>
+                    <td style="text-align:center">${esc(st.area || '–')}</td>
+                    <td class="l">${esc(st.coacher)}</td>
+                    <td style="text-align:right;color:${st.qRev.Q2 ? 'inherit' : 'var(--nui-mut)'}">${st.qRev.Q2 ? n0(st.qRev.Q2) : '–'}</td>
+                    <td style="text-align:right;color:${st.qRev.Q3 ? 'inherit' : 'var(--nui-mut)'}">${st.qRev.Q3 ? n0(st.qRev.Q3) : '–'}</td>
+                    <td style="text-align:right;color:${st.qRev.Q4 ? 'inherit' : 'var(--nui-mut)'}">${st.qRev.Q4 ? n0(st.qRev.Q4) : '–'}</td>
+                    <td style="text-align:center">${st.scopeActiveMonths}</td>
+                    <td style="text-align:right;font-weight:800;color:${st.scopeRev ? 'var(--nui-accent)' : 'var(--nui-mut)'}">${n0(st.scopeRev)}</td>
+                  </tr>`).join('') || '<tr><td colspan="10" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có nhân sự phù hợp bộ lọc</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    drawTab8PhanCungCharts(filteredMonths, momByMonthNum, qSummaries, activeTeams, allTeams, scopedStaff);
+  }
+
+  function drawTab8PhanCungCharts(filteredMonths, momByMonthNum, qSummaries, activeTeams, allTeams, scopedStaff) {
+    if (filteredMonths.length) {
+      const teamDatasets = activeTeams.map(t => {
+        const c = pcTeamColor(t, allTeams.indexOf(t));
+        return {
+          type: 'line',
+          label: t,
+          data: filteredMonths.map(m => m.byTeam[t] || 0),
+          borderColor: c,
+          backgroundColor: c + '33',
+          borderWidth: 2.6,
+          pointRadius: 4,
+          pointHoverRadius: 6,
+          tension: 0.25,
+          fill: false,
+          order: 1
+        };
+      });
+      if (activeTeams.length > 1) {
+        teamDatasets.push({
+          type: 'bar',
+          label: 'Tổng Offline',
+          data: filteredMonths.map(m => m.scopeRev),
+          backgroundColor: 'rgba(148, 163, 184, 0.22)',
+          borderColor: 'rgba(148, 163, 184, 0.45)',
+          borderWidth: 1,
+          borderRadius: 6,
+          order: 2
+        });
+      }
+      makeNuiChart('nuiChartPcMonthlyTrend', {
+        type: 'bar',
+        data: { labels: filteredMonths.map(m => m.label), datasets: teamDatasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'top' },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label}: ${n0(ctx.parsed.y)} đ`
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              ticks: { callback: v => formatVndShort(v) }
+            }
+          }
+        }
+      });
+
+      const growthMonths = filteredMonths.filter(m => {
+        const mm = momByMonthNum[m.monthNum];
+        return mm && (mm.totalPct != null || activeTeams.some(t => mm.byTeamPct[t] != null));
+      });
+      if (growthMonths.length) {
+        const gDatasets = activeTeams.map(t => {
+          const c = pcTeamColor(t, allTeams.indexOf(t));
+          return {
+            label: `${t} (% MoM)`,
+            data: growthMonths.map(m => {
+              const v = momByMonthNum[m.monthNum].byTeamPct[t];
+              return v != null ? Number(v.toFixed(1)) : null;
+            }),
+            borderColor: c,
+            backgroundColor: c + '33',
+            borderWidth: 2.5,
+            pointRadius: 4,
+            tension: 0.22,
+            spanGaps: false
+          };
+        });
+        makeNuiChart('nuiChartPcGrowthMoM', {
+          type: 'line',
+          data: { labels: growthMonths.map(m => m.label), datasets: gDatasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { position: 'top' },
+              tooltip: {
+                callbacks: {
+                  label: ctx => ctx.parsed.y == null ? `${ctx.dataset.label}: –` : `${ctx.dataset.label}: ${ctx.parsed.y > 0 ? '+' : ''}${ctx.parsed.y}%`
+                }
+              }
+            },
+            scales: {
+              y: {
+                ticks: { callback: v => `${v > 0 ? '+' : ''}${v}%` }
+              }
+            }
+          }
+        });
+      } else {
+        destroyNuiChart('nuiChartPcGrowthMoM');
+      }
+    } else {
+      destroyNuiChart('nuiChartPcMonthlyTrend');
+      destroyNuiChart('nuiChartPcGrowthMoM');
+    }
+
+    if (qSummaries.length) {
+      makeNuiChart('nuiChartPcQuarterlyTeam', {
+        type: 'bar',
+        data: {
+          labels: qSummaries.map(q => q.quarter),
+          datasets: activeTeams.map(t => {
+            const c = pcTeamColor(t, allTeams.indexOf(t));
+            return {
+              label: t,
+              data: qSummaries.map(q => q.byTeam[t] || 0),
+              backgroundColor: c,
+              borderRadius: 6
+            };
+          })
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'top' },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label}: ${n0(ctx.parsed.y)} đ`
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              ticks: { callback: v => formatVndShort(v) }
+            }
+          }
+        }
+      });
+    } else {
+      destroyNuiChart('nuiChartPcQuarterlyTeam');
+    }
+
+    const topStaff = [...(scopedStaff || [])]
+      .filter(st => st.scopeRev > 0)
+      .sort((a, b) => b.scopeRev - a.scopeRev)
+      .slice(0, 10);
+    if (topStaff.length) {
+      makeNuiChart('nuiChartPcTopStaff', {
+        type: 'bar',
+        data: {
+          labels: topStaff.map(st => st.area ? `${st.name} (${st.area})` : st.name),
+          datasets: [{
+            label: 'Doanh thu',
+            data: topStaff.map(st => st.scopeRev),
+            backgroundColor: topStaff.map(st => pcTeamColor(st.coacher, Math.max(0, allTeams.indexOf(st.coacher)))),
+            borderRadius: 5
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => `Doanh thu: ${n0(ctx.parsed.x)} đ`
+              }
+            }
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              ticks: { callback: v => formatVndShort(v) }
+            }
+          }
+        }
+      });
+    } else {
+      destroyNuiChart('nuiChartPcTopStaff');
+    }
+  }
+
+  window.nuiSetTab8Quarter = function (q) {
+    NUI_STATE.tab8PcQuarter = ['all', 'Q2', 'Q3', 'Q4'].includes(q) ? q : 'all';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiSetTab8Team = function (t) {
+    NUI_STATE.tab8PcTeam = t || 'all';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiSetTab8Search = function (v) {
+    NUI_STATE.tab8PcSearch = v || '';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiSortTab8Staff = function (k) {
+    const cur = NUI_STATE.tab8PcSort || { k: 'total', dir: -1 };
+    const defaultDir = (k === 'name' || k === 'area' || k === 'coacher' || k === 'ext') ? 1 : -1;
+    NUI_STATE.tab8PcSort = { k, dir: cur.k === k ? -cur.dir : defaultDir };
+    renderActiveNewUiTab();
+  };
+
+  window.nuiExportPhanCungCsv = function () {
+    const pc = NUI_PHANCUNG_STATE;
+    if (!pc.loaded) return;
+    const teams = pc.teams || [];
+    const lines = [
+      ['THỐNG KÊ DOANH THU PHẦN CỨNG OFFLINE (QUÝ 2 – QUÝ 4 / 2026)'],
+      [],
+      ['1. DOANH THU THEO THÁNG & TEAM'],
+      ['Tháng', 'Quý', ...teams, 'Tổng tháng']
+    ];
+    (pc.months || []).forEach(m => {
+      lines.push([m.fullLabel, m.quarter, ...teams.map(t => m.byTeam[t] || 0), m.totalRev]);
+    });
+    lines.push([], ['2. CHI TIẾT THEO NHÂN SỰ (SC)'], ['Đầu số', 'Tên SC', 'Khu vực', 'Level', 'Coacher', 'Quý 2', 'Quý 3', 'Quý 4', 'Tổng Q2-Q4']);
+    (pc.staffRows || []).forEach(st => {
+      lines.push([st.ext, st.name, st.area, st.level, st.coacher, st.qRev.Q2 || 0, st.qRev.Q3 || 0, st.qRev.Q4 || 0, st.total || 0]);
+    });
+
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `doanh_thu_phan_cung_offline_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
+
+  /* ========================================================================
      5. BOOTSTRAP ĐỘC LẬP CHO new_dashboard.html
      ======================================================================== */
   function wrapRenderHook(fnName) {
@@ -6505,6 +7537,7 @@
     loadOnlineEffGoogleSheets(false);
     loadDataTonTab2GoogleSheets(false);
     loadMucTieuGoogleSheets(false);
+    loadPhanCungOfflineGoogleSheets(false);
     if (typeof loadTiepTrienKhaiData === 'function') loadTiepTrienKhaiData(false, true);
     if (typeof loadAtcOffline === 'function') loadAtcOffline(false, true);
   }
