@@ -6316,14 +6316,14 @@
                 <input id="nuiInp_tab7QaReason" type="text" placeholder="🔍 Lọc nguyên nhân..." value="${esc(NUI_STATE.tab7QaSearch)}" oninput="nuiSetTab7QaSearch(this.value)" style="width:185px;font-size:12px;padding:5px 9px">
               </div>
               <div class="nui-table-wrap nui-table-full">
-                <table class="nui-table">
+                <table class="nui-table nui-table-fit">
                   <thead>
                     <tr>
-                      <th>STT</th>
+                      <th>#</th>
                       <th class="l">Nguyên nhân</th>
-                      <th>SC Offline</th>
-                      <th>SC Online</th>
-                      <th>Tổng cộng</th>
+                      <th>Off</th>
+                      <th>Onl</th>
+                      <th>Tổng</th>
                       <th>Tỷ trọng</th>
                     </tr>
                   </thead>
@@ -6332,7 +6332,7 @@
                       const pct = reTot.total ? (r.total * 100 / reTot.total) : 0;
                       return `<tr>
                         <td style="text-align:center;color:var(--nui-mut)">${i + 1}</td>
-                        <td class="l" style="white-space:normal;min-width:210px;line-height:1.4;font-weight:600">${esc(r.reason)}</td>
+                        <td class="l" style="white-space:normal;min-width:140px;line-height:1.35;font-weight:600">${esc(r.reason)}</td>
                         <td style="text-align:center;color:var(--nui-offline);font-weight:700">${r.scOffline ? n0(r.scOffline) : '<span style="color:var(--nui-mut);opacity:0.45">–</span>'}</td>
                         <td style="text-align:center;color:var(--nui-online);font-weight:700">${r.scOnline ? n0(r.scOnline) : '<span style="color:var(--nui-mut);opacity:0.45">–</span>'}</td>
                         <td style="text-align:center;font-weight:800">${n0(r.total)}</td>
