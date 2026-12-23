@@ -245,6 +245,8 @@
     tab2OnlineEffStatus: 'all',
     tab2OnlineEffQuery: '',
     tab2OnlineEffSort: { k: 'totalCall', dir: -1 },
+    tab2TalktimeMonth: '12',
+    tab2TalktimeRegion: 'all',
     tab2DataTonChannel: 'all',
     tab2DataTonMonth: 'all',
     tab2DataTonProduct: 'all',
@@ -4289,9 +4291,29 @@
     a.click();
   };
 
+  window.nuiSetTab2TalktimeFilter = function (key, val) {
+    if (key === 'month') NUI_STATE.tab2TalktimeMonth = val || '12';
+    else if (key === 'region') NUI_STATE.tab2TalktimeRegion = val || 'all';
+    renderActiveNewUiTab();
+  };
+
   function buildTab2OnlineBlock() {
-    const talkBlocks = (NUI_GS_STATE.kpiAddonBlocks || []).filter(b => b.channel === 'online' && b.headers && b.headers.some(h => h.toLowerCase().includes('talktime')));
-    const latestTalkBlock = talkBlocks.length ? talkBlocks[talkBlocks.length - 1] : null;
+    const talkBlocks = (NUI_GS_STATE.kpiAddonBlocks || [])
+      .filter(b => b.channel === 'online' && b.headers && b.headers.some(h => h.toLowerCase().includes('talktime')))
+      .slice()
+      .sort((a, b) => b.monthNum - a.monthNum);
+    const latestTalkBlock = talkBlocks.length ? talkBlocks[0] : null;
+    const availTalkMonths = talkBlocks.map(b => String(b.monthNum));
+    const selTalkMonth = (NUI_STATE.tab2TalktimeMonth === 'all' || availTalkMonths.includes(String(NUI_STATE.tab2TalktimeMonth)))
+      ? String(NUI_STATE.tab2TalktimeMonth)
+      : (availTalkMonths.includes('12') ? '12' : (availTalkMonths[0] || 'all'));
+    const selTalkRegion = ['all', 'Miền Bắc', 'Miền Nam', 'Toàn Quốc'].includes(NUI_STATE.tab2TalktimeRegion)
+      ? NUI_STATE.tab2TalktimeRegion
+      : 'all';
+    const shownTalkBlocks = selTalkMonth === 'all'
+      ? talkBlocks
+      : talkBlocks.filter(b => String(b.monthNum) === selTalkMonth);
+    const activeTalkBlock = shownTalkBlocks[0] || latestTalkBlock;
     const latestOnlineEff = (NUI_ONLINE_EFF_STATE.months || [])[0] || null;
     const latestEffAgg = latestOnlineEff
       ? computeOnlineEffAgg(latestOnlineEff.staffRows || [], latestOnlineEff.regionRows || [], 'all')
@@ -4329,41 +4351,69 @@
 
     let talkSummaryHtml = '';
     if (latestTalkBlock) {
-      const talkIdx = latestTalkBlock.headers.findIndex(h => h.toLowerCase().includes('talktime'));
-      const mb = latestTalkBlock.rows.find(r => String(r[0] || '').toLowerCase().includes('bắc'));
-      const mn = latestTalkBlock.rows.find(r => String(r[0] || '').toLowerCase().includes('nam'));
-      const tot = latestTalkBlock.totalRow;
+      const kpiBlock = activeTalkBlock || latestTalkBlock;
+      const talkIdx = kpiBlock.headers.findIndex(h => h.toLowerCase().includes('talktime'));
+      const mb = kpiBlock.rows.find(r => String(r[0] || '').toLowerCase().includes('bắc'));
+      const mn = kpiBlock.rows.find(r => String(r[0] || '').toLowerCase().includes('nam'));
+      const tot = kpiBlock.totalRow;
+
+      const talkMonthOpts = [
+        ...talkBlocks.map(b => `<option value="${b.monthNum}" ${selTalkMonth === String(b.monthNum) ? 'selected' : ''}>Tháng ${b.monthNum}</option>`),
+        `<option value="all" ${selTalkMonth === 'all' ? 'selected' : ''}>Tất cả tháng (${talkBlocks.map(b => `T${b.monthNum}`).join(', ')})</option>`
+      ].join('');
+
+      const talkRowsHtml = shownTalkBlocks.map(b => {
+        const allBlockRows = [...b.rows, ...(b.totalRow ? [b.totalRow] : [])];
+        const filteredBlockRows = allBlockRows.filter(r => {
+          if (selTalkRegion === 'all') return true;
+          const regName = String(r[0] || '').trim().toLowerCase();
+          if (selTalkRegion === 'Miền Bắc') return regName.includes('bắc');
+          if (selTalkRegion === 'Miền Nam') return regName.includes('nam');
+          if (selTalkRegion === 'Toàn Quốc') return /toàn quốc|tổng/i.test(regName);
+          return true;
+        });
+        return filteredBlockRows.map(r => {
+          const isTot = /toàn quốc|tổng/i.test(String(r[0] || ''));
+          return `<tr style="${isTot ? 'background:rgba(56,189,248,0.09);font-weight:800' : ''}">
+            <td style="text-align:center">Tháng ${b.monthNum}</td>
+            <td class="l" style="font-weight:700">${esc(r[0])}</td>
+            <td style="text-align:center">${esc(r[1])}</td>
+            <td style="text-align:center">${esc(r[2])}</td>
+            <td style="text-align:center">${esc(r[3])}</td>
+            <td style="text-align:center">${esc(r[4])}</td>
+            <td style="text-align:center;font-weight:800;color:var(--nui-online)">${esc(r[5])}</td>
+            <td style="text-align:center;font-weight:800;color:#8b5cf6">${esc(r[6] || '–')}</td>
+          </tr>`;
+        }).join('');
+      }).join('') || '<tr><td colspan="8" style="text-align:center;padding:16px;color:var(--nui-mut)">Không có dữ liệu phù hợp bộ lọc</td></tr>';
 
       talkSummaryHtml = `
         <div class="nui-kpi-grid">
-          ${kpiCard(`⏱️ Talktime TB Toàn Quốc (T${latestTalkBlock.monthNum})`, tot && talkIdx >= 0 ? esc(tot[talkIdx]) : '–', `Miền Nam: <b>${mn && talkIdx >= 0 ? esc(mn[talkIdx]) : '–'}</b> · Miền Bắc: <b>${mb && talkIdx >= 0 ? esc(mb[talkIdx]) : '–'}</b>`, '#8b5cf6')}
+          ${kpiCard(`⏱️ Talktime TB Toàn Quốc (T${kpiBlock.monthNum})`, tot && talkIdx >= 0 ? esc(tot[talkIdx]) : '–', `Miền Nam: <b>${mn && talkIdx >= 0 ? esc(mn[talkIdx]) : '–'}</b> · Miền Bắc: <b>${mb && talkIdx >= 0 ? esc(mb[talkIdx]) : '–'}</b>`, '#8b5cf6')}
           ${onlineCallCardHtml}
           ${tienCardHtml}
         </div>
         <div class="nui-card" style="background:var(--nui-surface-2)">
-          <div class="nui-card-head">
+          <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
             <div>
               <h4 class="nui-card-title">⏱️ Talktime Online theo Miền (Nguồn: Sheet "KPI /addon")</h4>
-              <div class="nui-card-sub">Hiển thị các tháng có cột Talktime: ${talkBlocks.map(b => `Tháng ${b.monthNum}`).join(', ')}</div>
+              <div class="nui-card-sub">${selTalkMonth === 'all' ? `Đang xem: Tất cả tháng (${talkBlocks.map(b => `Tháng ${b.monthNum}`).join(', ')})` : `Đang xem mặc định: Tháng ${selTalkMonth}`}${selTalkRegion !== 'all' ? ` · ${esc(selTalkRegion)}` : ''}</div>
+            </div>
+            <div class="nui-filter-row" style="margin:0">
+              <label>Tháng: <select id="nuiSel_tab2TalkMonth" onchange="nuiSetTab2TalktimeFilter('month', this.value)">${talkMonthOpts}</select></label>
+              <label>Miền: <select id="nuiSel_tab2TalkRegion" onchange="nuiSetTab2TalktimeFilter('region', this.value)">
+                <option value="all" ${selTalkRegion === 'all' ? 'selected' : ''}>Tất cả miền</option>
+                <option value="Miền Bắc" ${selTalkRegion === 'Miền Bắc' ? 'selected' : ''}>Miền Bắc</option>
+                <option value="Miền Nam" ${selTalkRegion === 'Miền Nam' ? 'selected' : ''}>Miền Nam</option>
+                <option value="Toàn Quốc" ${selTalkRegion === 'Toàn Quốc' ? 'selected' : ''}>Toàn Quốc</option>
+              </select></label>
             </div>
           </div>
           <div class="nui-table-wrap">
             <table class="nui-table">
               <thead><tr><th>Tháng</th><th class="l">Khu vực / Miền</th><th>Nhân sự</th><th>KPI Impact</th><th>KPI Điểm Tổng</th><th>KPI Addon</th><th>KPI Team</th><th>Talktime TB</th></tr></thead>
               <tbody>
-                ${talkBlocks.map(b => [...b.rows, ...(b.totalRow ? [b.totalRow] : [])].map(r => {
-                  const isTot = /toàn quốc|tổng/i.test(String(r[0] || ''));
-                  return `<tr style="${isTot ? 'background:rgba(56,189,248,0.09);font-weight:800' : ''}">
-                    <td style="text-align:center">Tháng ${b.monthNum}</td>
-                    <td class="l" style="font-weight:700">${esc(r[0])}</td>
-                    <td style="text-align:center">${esc(r[1])}</td>
-                    <td style="text-align:center">${esc(r[2])}</td>
-                    <td style="text-align:center">${esc(r[3])}</td>
-                    <td style="text-align:center">${esc(r[4])}</td>
-                    <td style="text-align:center;font-weight:800;color:var(--nui-online)">${esc(r[5])}</td>
-                    <td style="text-align:center;font-weight:800;color:#8b5cf6">${esc(r[6] || '–')}</td>
-                  </tr>`;
-                }).join('')).join('')}
+                ${talkRowsHtml}
               </tbody>
             </table>
           </div>
