@@ -5931,6 +5931,14 @@
       const color = num >= 100 ? 'var(--nui-ok)' : (num >= 80 ? 'var(--nui-accent)' : (num === 0 ? 'var(--nui-mut)' : 'var(--nui-tx)'));
       return `<span style="color:${color};font-weight:${num >= 100 ? '700' : '500'}">${num.toFixed(2)}%</span>`;
     };
+    const renderWeekCell = v => {
+      const raw = String(v || '').trim();
+      if (!raw || raw.toUpperCase().includes('#DIV/0')) return '<span style="color:var(--nui-mut)">–</span>';
+      if (raw.includes('%')) return renderPctCell(raw, false);
+      const n = parseNum(raw);
+      if (n == null) return esc(raw);
+      return `<span style="color:${n === 0 ? 'var(--nui-mut)' : 'var(--nui-tx-strong)'};font-weight:${n > 0 ? '700' : '500'}">${n0(n)}</span>`;
+    };
 
     const renderMucTieuTable = (blk, icon, accentCls) => {
       if (!blk) return '';
@@ -5962,7 +5970,7 @@
                     <td style="text-align:center;font-weight:700">${fmtNumCell(r[1])}</td>
                     <td style="text-align:center;font-weight:800;color:var(--nui-tx-strong)">${fmtNumCell(r[2])}</td>
                     <td style="text-align:center">${renderPctCell(r[3], true)}</td>
-                    ${hdrs.slice(4).map((_, wIdx) => `<td style="text-align:center">${renderPctCell(r[4 + wIdx], false)}</td>`).join('')}
+                    ${hdrs.slice(4).map((_, wIdx) => `<td style="text-align:center">${renderWeekCell(r[4 + wIdx])}</td>`).join('')}
                   </tr>`;
                 }).join('')}
               </tbody>
