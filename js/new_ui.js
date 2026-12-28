@@ -302,6 +302,7 @@
     tab8PcSearch: '',
     tab8PcSort: { k: 'total', dir: -1 },
     tab9FnbStatus: 'all',
+    tab9FnbExactStatus: 'all',
     tab9FnbSearch: '',
     charts: {}
   };
@@ -2299,7 +2300,7 @@
     if (val == null || isNaN(val)) return '';
     const id = chart && chart.canvas ? chart.canvas.id : '';
     if (id === 'nuiChartActiveRate' || id === 'nuiChartOnlineImpact') return `${Number(val).toFixed(1)}%`;
-    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion' || id === 'nuiChartFnbIssues') return `${Math.round(val)}`;
+    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion' || id === 'nuiChartFnbIssues' || id === 'nuiChartFnbTicketStatus') return `${Math.round(val)}`;
     if (id === 'nuiChartOnlineEffHourly') return Number(val) > 0 ? Number(val).toFixed(1) : '';
     if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
     if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
@@ -7782,9 +7783,28 @@
     const progCnt = allTickets.filter(t => fnbStatusCategory(t.status) === 'in_progress').length;
     const newCnt = allTickets.filter(t => fnbStatusCategory(t.status) === 'new').length;
 
+    const statusCountMap = new Map();
+    allTickets.forEach(t => {
+      const label = String(t.status || 'Chưa cập nhật').trim() || 'Chưa cập nhật';
+      statusCountMap.set(label, (statusCountMap.get(label) || 0) + 1);
+    });
+    const statusGroups = [...statusCountMap.entries()]
+      .map(([status, count]) => ({
+        status,
+        count,
+        pct: allTickets.length ? (count * 100 / allTickets.length) : 0,
+        cat: fnbStatusCategory(status)
+      }))
+      .sort((a, b) => b.count - a.count || a.status.localeCompare(b.status, 'vi'));
+
+    const selExactStatus = (NUI_STATE.tab9FnbExactStatus && NUI_STATE.tab9FnbExactStatus !== 'all' && statusCountMap.has(NUI_STATE.tab9FnbExactStatus))
+      ? NUI_STATE.tab9FnbExactStatus
+      : 'all';
     const selStatus = ['all', 'done', 'in_progress', 'new'].includes(NUI_STATE.tab9FnbStatus) ? NUI_STATE.tab9FnbStatus : 'all';
     const q = (NUI_STATE.tab9FnbSearch || '').trim().toLowerCase();
     const shownTickets = allTickets.filter(t => {
+      const exactLabel = String(t.status || 'Chưa cập nhật').trim() || 'Chưa cập nhật';
+      if (selExactStatus !== 'all' && exactLabel !== selExactStatus) return false;
       if (selStatus !== 'all' && fnbStatusCategory(t.status) !== selStatus) return false;
       if (q) {
         const hay = `${t.date} ${t.store} ${t.issue} ${t.ticketCode} ${t.status} ${t.extraNote}`.toLowerCase();
@@ -7873,18 +7893,71 @@
             </div>
           </div>
 
+          <div class="nui-grid-2" style="margin-bottom:14px">
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head" style="flex-wrap:wrap;gap:8px">
+                <div>
+                  <h4 class="nui-card-title">📊 Group SL Ticket Theo Trạng Thái (${allTickets.length} ticket)</h4>
+                  <div class="nui-card-sub">Nhóm chính: Đã xong <b>${n0(doneCnt)}</b> · Đang xử lý <b>${n0(progCnt)}</b> · Mới tạo <b>${n0(newCnt)}</b> · Bấm dòng để lọc</div>
+                </div>
+                ${selExactStatus !== 'all' ? `<button type="button" class="nui-btn-sm" onclick="nuiSetTab9FnbExactStatus('all')">✕ Bỏ lọc trạng thái</button>` : ''}
+              </div>
+              <div class="nui-table-wrap">
+                <table class="nui-table">
+                  <thead>
+                    <tr>
+                      <th>STT</th>
+                      <th class="l">Tình trạng xử lý</th>
+                      <th>Số lượng</th>
+                      <th>Tỷ trọng</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${statusGroups.map((g, idx) => {
+                      const isSel = selExactStatus === g.status;
+                      return `<tr style="cursor:pointer;${isSel ? 'background:rgba(56,189,248,0.14);outline:1px solid rgba(56,189,248,0.4)' : ''}" onclick="nuiSetTab9FnbExactStatus('${esc(g.status).replace(/'/g, '&#39;')}')">
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td class="l">${fnbStatusChip(g.status)}</td>
+                        <td style="text-align:center;font-weight:800;font-size:14px;color:var(--nui-accent)">${n0(g.count)}</td>
+                        <td style="text-align:center;font-weight:700">${nf(g.pct, 1)}%</td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="4" style="text-align:center;padding:16px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td style="text-align:center">∑</td>
+                      <td class="l">Tổng cộng</td>
+                      <td style="text-align:center">${n0(allTickets.length)}</td>
+                      <td style="text-align:center">100,0%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">🎯 Biểu Đồ Trạng Thái TK Bug/Case</h4>
+                  <div class="nui-card-sub">Phân bổ ${n0(allTickets.length)} ticket theo từng trạng thái xử lý</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:${Math.max(210, statusGroups.length * 42 + 48)}px"><canvas id="nuiChartFnbTicketStatus"></canvas></div>
+            </div>
+          </div>
+
           <div class="nui-card" style="background:var(--nui-surface);margin-bottom:14px">
             <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
               <div>
-                <h4 class="nui-card-title">🎫 ${esc(fnb.sec2Title)} (${shownTickets.length}/${allTickets.length} ticket)</h4>
+                <h4 class="nui-card-title">🎫 ${esc(fnb.sec2Title)} (${shownTickets.length}/${allTickets.length} ticket)${selExactStatus !== 'all' ? ` · <span class="nui-chip info">${esc(selExactStatus)}</span>` : ''}</h4>
                 <div class="nui-card-sub">${esc(fnb.sec2Sub || 'Theo dõi từng mã TK Bug/Case theo gian hàng và trạng thái xử lý')}</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <div class="nui-seg-group">
-                  <button type="button" class="nui-seg-btn is-online${selStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('all')">Tất cả (${allTickets.length})</button>
-                  <button type="button" class="nui-seg-btn is-online${selStatus === 'done' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('done')">Đã xong (${doneCnt})</button>
-                  <button type="button" class="nui-seg-btn is-offline${selStatus === 'in_progress' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('in_progress')">Đang xử lý (${progCnt})</button>
-                  <button type="button" class="nui-seg-btn is-offline${selStatus === 'new' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('new')">Mới tạo (${newCnt})</button>
+                  <button type="button" class="nui-seg-btn is-online${selStatus === 'all' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('all')">Tất cả (${allTickets.length})</button>
+                  <button type="button" class="nui-seg-btn is-online${selStatus === 'done' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('done')">Đã xong (${doneCnt})</button>
+                  <button type="button" class="nui-seg-btn is-offline${selStatus === 'in_progress' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('in_progress')">Đang xử lý (${progCnt})</button>
+                  <button type="button" class="nui-seg-btn is-offline${selStatus === 'new' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('new')">Mới tạo (${newCnt})</button>
                 </div>
                 <input id="nuiInp_tab9FnbTicket" type="text" placeholder="🔍 Tìm gian hàng, mã TT, lỗi..." value="${esc(NUI_STATE.tab9FnbSearch)}" oninput="nuiSetTab9FnbSearch(this.value)" style="width:220px;font-size:12px;padding:6px 10px">
               </div>
@@ -7975,55 +8048,91 @@
       </div>
     `;
 
-    drawTab9FnbCharts(sortedIssues);
+    drawTab9FnbCharts(sortedIssues, statusGroups);
   }
 
-  function drawTab9FnbCharts(sortedIssues) {
-    if (!sortedIssues || !sortedIssues.length) {
-      destroyNuiChart('nuiChartFnbIssues');
-      return;
-    }
-    const wrapLabel = (str, maxLen = 24) => {
-      const s = String(str || '').trim();
-      if (s.length <= maxLen) return s;
-      const words = s.split(/\s+/);
-      const lines = [];
-      let cur = '';
-      words.forEach(w => {
-        if (!cur) cur = w;
-        else if ((cur + ' ' + w).length <= maxLen) cur += ' ' + w;
-        else { lines.push(cur); cur = w; }
-      });
-      if (cur) lines.push(cur);
-      return lines;
-    };
-    const palette = ['#f43f5e', '#f59e0b', '#fb923c', '#38bdf8', '#a855f7', '#10b981', '#0ea5e9', '#6366f1', '#ec4899', '#14b8a6'];
-    makeNuiChart('nuiChartFnbIssues', {
-      type: 'bar',
-      data: {
-        labels: sortedIssues.map(x => wrapLabel(x.issue, 24)),
-        datasets: [{
-          label: 'Số lượng ca',
-          data: sortedIssues.map(x => x.count),
-          backgroundColor: sortedIssues.map((_, i) => palette[i % palette.length]),
-          borderRadius: 5
-        }]
-      },
-      options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          x: { beginAtZero: true, ticks: { precision: 0 } },
-          y: { ticks: { autoSkip: false, font: { size: 11 } } }
+  function drawTab9FnbCharts(sortedIssues, statusGroups) {
+    if (sortedIssues && sortedIssues.length) {
+      const wrapLabel = (str, maxLen = 24) => {
+        const s = String(str || '').trim();
+        if (s.length <= maxLen) return s;
+        const words = s.split(/\s+/);
+        const lines = [];
+        let cur = '';
+        words.forEach(w => {
+          if (!cur) cur = w;
+          else if ((cur + ' ' + w).length <= maxLen) cur += ' ' + w;
+          else { lines.push(cur); cur = w; }
+        });
+        if (cur) lines.push(cur);
+        return lines;
+      };
+      const palette = ['#f43f5e', '#f59e0b', '#fb923c', '#38bdf8', '#a855f7', '#10b981', '#0ea5e9', '#6366f1', '#ec4899', '#14b8a6'];
+      makeNuiChart('nuiChartFnbIssues', {
+        type: 'bar',
+        data: {
+          labels: sortedIssues.map(x => wrapLabel(x.issue, 24)),
+          datasets: [{
+            label: 'Số lượng ca',
+            data: sortedIssues.map(x => x.count),
+            backgroundColor: sortedIssues.map((_, i) => palette[i % palette.length]),
+            borderRadius: 5
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { beginAtZero: true, ticks: { precision: 0 } },
+            y: { ticks: { autoSkip: false, font: { size: 11 } } }
+          }
         }
-      }
-    });
+      });
+    } else {
+      destroyNuiChart('nuiChartFnbIssues');
+    }
+
+    if (statusGroups && statusGroups.length) {
+      const statusColor = cat => cat === 'done' ? '#10b981' : (cat === 'in_progress' ? '#f59e0b' : (cat === 'new' ? '#f43f5e' : '#38bdf8'));
+      makeNuiChart('nuiChartFnbTicketStatus', {
+        type: 'bar',
+        data: {
+          labels: statusGroups.map(g => g.status),
+          datasets: [{
+            label: 'Số ticket',
+            data: statusGroups.map(g => g.count),
+            backgroundColor: statusGroups.map(g => statusColor(g.cat)),
+            borderRadius: 6
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { beginAtZero: true, ticks: { precision: 0 } },
+            y: { ticks: { autoSkip: false, font: { size: 12 } } }
+          }
+        }
+      });
+    } else {
+      destroyNuiChart('nuiChartFnbTicketStatus');
+    }
   }
 
   window.nuiSetTab9FnbStatus = function (st) {
     NUI_STATE.tab9FnbStatus = ['all', 'done', 'in_progress', 'new'].includes(st) ? st : 'all';
+    NUI_STATE.tab9FnbExactStatus = 'all';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiSetTab9FnbExactStatus = function (st) {
+    const val = st || 'all';
+    NUI_STATE.tab9FnbExactStatus = (NUI_STATE.tab9FnbExactStatus === val) ? 'all' : val;
+    if (NUI_STATE.tab9FnbExactStatus !== 'all') NUI_STATE.tab9FnbStatus = 'all';
     renderActiveNewUiTab();
   };
 
