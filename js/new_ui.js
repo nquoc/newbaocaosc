@@ -595,26 +595,92 @@
     const findBlockIdx = (predicate, excludeSet) => rawBlocks.findIndex((b, idx) => !excludeSet.has(idx) && predicate(b));
     const used = new Set();
 
+    // Nhan dien bang Tinh trang loi theo thang (co the bat dau o cot B)
+    let errIdx = findBlockIdx(b => {
+      const h = b.headers.join('|').toLowerCase();
+      return h.includes('tình trạng lỗi');
+    }, used);
+    if (errIdx >= 0) used.add(errIdx);
+
     let b1Idx = findBlockIdx(b => {
       const h = b.headers.join('|').toLowerCase();
       return h.includes('tên vấn đề') && !h.includes('gian hàng') && !h.includes('tk');
     }, used);
-    if (b1Idx < 0 && rawBlocks.length > 0) b1Idx = 0;
+    if (b1Idx < 0 && rawBlocks.length > 0 && !used.has(0)) b1Idx = 0;
     if (b1Idx >= 0) used.add(b1Idx);
 
     let b2Idx = findBlockIdx(b => {
       const h = b.headers.join('|').toLowerCase();
       return h.includes('gian hàng') || h.includes('tk bug') || h.includes('ngày chuyển');
     }, used);
-    if (b2Idx < 0 && rawBlocks.length > 1 && !used.has(1)) b2Idx = 1;
+    if (b2Idx < 0) b2Idx = findBlockIdx(() => true, used);
     if (b2Idx >= 0) used.add(b2Idx);
 
     let b3Idx = findBlockIdx(b => {
       const h = b.headers.join('|').toLowerCase();
       return h.includes('nội dung') || h.includes('ghi chú');
     }, used);
-    if (b3Idx < 0 && rawBlocks.length > 2 && !used.has(2)) b3Idx = 2;
+    if (b3Idx < 0) b3Idx = findBlockIdx(() => true, used);
     if (b3Idx >= 0) used.add(b3Idx);
+
+    const bErr = errIdx >= 0 ? rawBlocks[errIdx] : null;
+    let errStatusBlock = null;
+    if (bErr) {
+      const labelColIdx = bErr.headers.findIndex(c => c.toLowerCase().includes('tình trạng lỗi'));
+      const startCol = labelColIdx >= 0 ? labelColIdx : 0;
+      const colHeaders = bErr.headers.slice(startCol + 1).filter(Boolean);
+      const colIndices = [];
+      for (let c = startCol + 1; c < bErr.headers.length; c++) {
+        if (String(bErr.headers[c] || '').trim()) colIndices.push(c);
+      }
+
+      let subHeaderLabel = '';
+      const errItems = [];
+      let totalRow = null;
+      let rateRow = null;
+
+      bErr.rows.forEach(r => {
+        const name = String(r[startCol] || '').trim();
+        const valsRaw = colIndices.map(c => String(r[c] || '').trim());
+        if (!name && valsRaw.some(v => /sl\s*gh/i.test(v))) {
+          subHeaderLabel = valsRaw.find(Boolean) || '';
+          return;
+        }
+        if (!name) return;
+        const lowName = name.toLowerCase();
+        if (lowName.includes('tỷ lệ lỗi') || lowName.includes('ti le loi')) {
+          rateRow = {
+            name,
+            rawVals: valsRaw,
+            pctVals: valsRaw.map(v => {
+              const n = parseFloat(v.replace(/%/g, '').replace(/\./g, '').replace(/,/g, '.'));
+              return isNaN(n) ? null : n;
+            })
+          };
+          return;
+        }
+        const numVals = valsRaw.map(v => {
+          const clean = v.replace(/\./g, '').replace(/,/g, '').replace(/[^\d-]/g, '');
+          const n = parseInt(clean, 10);
+          return isNaN(n) ? 0 : n;
+        });
+        if (/^tổng$/i.test(lowName) || lowName.startsWith('tổng ')) {
+          totalRow = { name, vals: numVals };
+        } else {
+          errItems.push({ name, vals: numVals });
+        }
+      });
+
+      errStatusBlock = {
+        title: bErr.texts[0] || 'Tình trạng lỗi gian hàng FnB theo tháng',
+        labelHeader: bErr.headers[startCol] || 'Tình Trạng lỗi',
+        subHeaderLabel,
+        colHeaders,
+        items: errItems,
+        totalRow,
+        rateRow
+      };
+    }
 
     const b1 = b1Idx >= 0 ? rawBlocks[b1Idx] : null;
     const b2 = b2Idx >= 0 ? rawBlocks[b2Idx] : null;
@@ -682,14 +748,20 @@
 
     const extraTables = rawBlocks
       .filter((_, idx) => !used.has(idx))
-      .map(b => ({
-        title: b.texts[0] || 'Bảng bổ sung',
-        sub: b.texts.slice(1).join(' · '),
-        headers: b.headers.filter(Boolean),
-        rows: b.rows
-      }));
+      .map(b => {
+        const firstCol = b.headers.findIndex(c => String(c || '').trim() !== '');
+        const offset = firstCol >= 0 ? firstCol : 0;
+        const headers = b.headers.slice(offset).map(c => String(c || '').trim()).filter(Boolean);
+        return {
+          title: b.texts[0] || 'Bảng bổ sung',
+          sub: b.texts.slice(1).join(' · '),
+          headers,
+          rows: b.rows.map(r => r.slice(offset))
+        };
+      });
 
     return {
+      errStatusBlock,
       intro,
       sec1Title,
       sec1Sub,
@@ -2300,7 +2372,8 @@
     if (val == null || isNaN(val)) return '';
     const id = chart && chart.canvas ? chart.canvas.id : '';
     if (id === 'nuiChartActiveRate' || id === 'nuiChartOnlineImpact') return `${Number(val).toFixed(1)}%`;
-    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion' || id === 'nuiChartFnbIssues' || id === 'nuiChartFnbTicketStatus') return `${Math.round(val)}`;
+    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion' || id === 'nuiChartFnbIssues' || id === 'nuiChartFnbTicketStatus' || id === 'nuiChartFnbErrMonthly') return `${Math.round(val)}`;
+    if (id === 'nuiChartFnbErrRate') return `${Number(val).toFixed(2)}%`;
     if (id === 'nuiChartOnlineEffHourly') return Number(val) > 0 ? Number(val).toFixed(1) : '';
     if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
     if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
@@ -7841,6 +7914,84 @@
             ${kpiCard('🚨 Sự Cố Khách Hàng F&B 2026', `${n0(totalIncidents)} ca`, keyIncidentSub || `${incidents.length} chỉ tiêu theo dõi`, '#f43f5e')}
           </div>
 
+          ${(() => {
+            const eb = fnb.errStatusBlock;
+            if (!eb || !eb.items || !eb.items.length) return '';
+            const lastColIdx = eb.colHeaders.length - 1;
+            const lastMonthLabel = eb.colHeaders[lastColIdx] || 'T12';
+            const lastTotal = eb.totalRow ? eb.totalRow.vals[lastColIdx] : null;
+            const lastRate = eb.rateRow ? eb.rateRow.rawVals[lastColIdx] : '';
+            return `
+              <div class="nui-card" style="background:var(--nui-surface);margin-bottom:14px">
+                <div class="nui-card-head" style="flex-wrap:wrap;gap:8px">
+                  <div>
+                    <h4 class="nui-card-title">🛠️ Tình Trạng Lỗi Gian Hàng FnB Theo Tháng (${esc(eb.colHeaders.slice(1).join(' – ') || eb.colHeaders.join(', '))})</h4>
+                    <div class="nui-card-sub">${eb.subHeaderLabel ? `Chỉ tiêu: <b>${esc(eb.subHeaderLabel)}</b> · ` : ''}Tổng toàn kỳ: <b>${eb.totalRow ? n0(eb.totalRow.vals[0]) : '–'} GH</b> · ${esc(lastMonthLabel)}: <b>${lastTotal != null ? n0(lastTotal) : '–'} GH</b>${lastRate ? ` (Tỷ lệ lỗi: <b>${esc(lastRate)}</b>)` : ''}</div>
+                  </div>
+                </div>
+                <div class="nui-grid-2" style="margin-bottom:14px">
+                  <div class="nui-card" style="background:var(--nui-surface-2)">
+                    <div class="nui-card-head">
+                      <div>
+                        <h4 class="nui-card-title">📊 Xu Hướng SL Gian Hàng Theo Tình Trạng</h4>
+                        <div class="nui-card-sub">Biến động số lượng gian hàng từng nhóm qua các tháng</div>
+                      </div>
+                    </div>
+                    <div class="nui-chart-wrap" style="height:260px"><canvas id="nuiChartFnbErrMonthly"></canvas></div>
+                  </div>
+                  <div class="nui-card" style="background:var(--nui-surface-2)">
+                    <div class="nui-card-head">
+                      <div>
+                        <h4 class="nui-card-title">📉 Biến Động Tỷ Lệ Lỗi Gian Hàng (%)</h4>
+                        <div class="nui-card-sub">Tỷ lệ % lỗi toàn kỳ &amp; theo từng tháng</div>
+                      </div>
+                    </div>
+                    <div class="nui-chart-wrap" style="height:260px"><canvas id="nuiChartFnbErrRate"></canvas></div>
+                  </div>
+                </div>
+                <div class="nui-table-wrap">
+                  <table class="nui-table">
+                    <thead>
+                      <tr>
+                        <th class="l">${esc(eb.labelHeader)}</th>
+                        ${eb.colHeaders.map((h, hIdx) => `<th>${hIdx === 0 && /^tháng$/i.test(h) ? 'Tổng (Tháng)' : esc(h)}</th>`).join('')}
+                        <th>Tỷ trọng ${esc(eb.colHeaders[0] || '')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${eb.items.map((it, idx) => {
+                        const baseTot = eb.totalRow ? eb.totalRow.vals[0] : 0;
+                        const share = baseTot ? (it.vals[0] * 100 / baseTot) : 0;
+                        const isRealErr = !/không lỗi|hướng dẫn/i.test(it.name);
+                        return `<tr>
+                          <td class="l" style="font-weight:700;color:${isRealErr ? 'var(--nui-warn)' : 'inherit'}">${esc(it.name)}</td>
+                          ${it.vals.map((v, vIdx) => `<td style="text-align:center;font-weight:${vIdx === 0 || vIdx === lastColIdx ? '800' : '600'};color:${vIdx === 0 ? 'var(--nui-accent)' : 'inherit'}">${n0(v)}</td>`).join('')}
+                          <td style="text-align:center"><span class="nui-chip ${isRealErr ? 'warn' : 'info'}">${nf(share, 1)}%</span></td>
+                        </tr>`;
+                      }).join('')}
+                    </tbody>
+                    <tfoot>
+                      ${eb.totalRow ? `<tr>
+                        <td class="l">${esc(eb.totalRow.name)}</td>
+                        ${eb.totalRow.vals.map(v => `<td style="text-align:center">${n0(v)}</td>`).join('')}
+                        <td style="text-align:center">100,0%</td>
+                      </tr>` : ''}
+                      ${eb.rateRow ? `<tr style="background:rgba(244,63,94,0.08)">
+                        <td class="l" style="color:var(--nui-bad)">${esc(eb.rateRow.name)}</td>
+                        ${eb.rateRow.pctVals.map((p, idx) => {
+                          const raw = eb.rateRow.rawVals[idx] || '–';
+                          const cls = p != null && p >= 30 ? 'bad' : (p != null && p >= 20 ? 'warn' : 'ok');
+                          return `<td style="text-align:center"><span class="nui-chip ${cls}">${esc(raw)}</span></td>`;
+                        }).join('')}
+                        <td style="text-align:center">–</td>
+                      </tr>` : ''}
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            `;
+          })()}
+
           <div class="nui-grid-2" style="margin-bottom:14px">
             <div class="nui-card" style="background:var(--nui-surface)">
               <div class="nui-card-head">
@@ -8048,10 +8199,81 @@
       </div>
     `;
 
-    drawTab9FnbCharts(sortedIssues, statusGroups);
+    drawTab9FnbCharts(sortedIssues, statusGroups, fnb.errStatusBlock);
   }
 
-  function drawTab9FnbCharts(sortedIssues, statusGroups) {
+  function drawTab9FnbCharts(sortedIssues, statusGroups, errStatusBlock) {
+    if (errStatusBlock && errStatusBlock.items && errStatusBlock.items.length) {
+      const mIndices = [];
+      errStatusBlock.colHeaders.forEach((h, i) => {
+        if (!/^tháng$/i.test(String(h).trim())) mIndices.push(i);
+      });
+      const useIdx = mIndices.length ? mIndices : errStatusBlock.colHeaders.map((_, i) => i);
+      const mLabels = useIdx.map(i => errStatusBlock.colHeaders[i]);
+      const lineColors = ['#f43f5e', '#f59e0b', '#a855f7', '#38bdf8', '#10b981'];
+      makeNuiChart('nuiChartFnbErrMonthly', {
+        type: 'line',
+        data: {
+          labels: mLabels,
+          datasets: errStatusBlock.items.map((it, idx) => {
+            const c = lineColors[idx % lineColors.length];
+            return {
+              label: it.name,
+              data: useIdx.map(i => it.vals[i] || 0),
+              borderColor: c,
+              backgroundColor: c + '33',
+              borderWidth: 2.4,
+              pointRadius: 4,
+              tension: 0.25
+            };
+          })
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } },
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+
+      if (errStatusBlock.rateRow) {
+        const rLabels = useIdx.map(i => errStatusBlock.colHeaders[i]);
+        const rData = useIdx.map(i => errStatusBlock.rateRow.pctVals[i] ?? null);
+        makeNuiChart('nuiChartFnbErrRate', {
+          type: 'line',
+          data: {
+            labels: rLabels,
+            datasets: [{
+              label: 'Tỷ lệ lỗi (%)',
+              data: rData,
+              borderColor: '#f43f5e',
+              backgroundColor: 'rgba(244, 63, 94, 0.16)',
+              borderWidth: 2.8,
+              pointRadius: 5,
+              pointBackgroundColor: rData.map(v => v != null && v >= 30 ? '#f43f5e' : (v != null && v >= 20 ? '#f59e0b' : '#10b981')),
+              fill: true,
+              tension: 0.25
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom' } },
+            scales: {
+              y: {
+                beginAtZero: true,
+                ticks: { callback: v => `${v}%` }
+              }
+            }
+          }
+        });
+      } else {
+        destroyNuiChart('nuiChartFnbErrRate');
+      }
+    } else {
+      destroyNuiChart('nuiChartFnbErrMonthly');
+      destroyNuiChart('nuiChartFnbErrRate');
+    }
     if (sortedIssues && sortedIssues.length) {
       const wrapLabel = (str, maxLen = 24) => {
         const s = String(str || '').trim();
@@ -8147,10 +8369,17 @@
     const lines = [
       ['BÁO CÁO TUẦN FnB'],
       fnb.intro ? [fnb.intro] : [],
-      [],
-      [fnb.sec1Title],
-      ['STT', 'Tên vấn đề', 'Số lượng']
+      []
     ].filter(Boolean);
+    if (fnb.errStatusBlock && fnb.errStatusBlock.items.length) {
+      const eb = fnb.errStatusBlock;
+      lines.push([eb.title], [eb.labelHeader, ...eb.colHeaders]);
+      eb.items.forEach(it => lines.push([it.name, ...it.vals]));
+      if (eb.totalRow) lines.push([eb.totalRow.name, ...eb.totalRow.vals]);
+      if (eb.rateRow) lines.push([eb.rateRow.name, ...eb.rateRow.rawVals]);
+      lines.push([]);
+    }
+    lines.push([fnb.sec1Title], ['STT', 'Tên vấn đề', 'Số lượng']);
     (fnb.issueRows || []).forEach(it => lines.push([it.stt, it.issue, it.count]));
     lines.push(['', 'Tổng cộng', fnb.issueTotal || 0]);
     lines.push([], [fnb.sec2Title], ['Ngày chuyển', 'Gian hàng', 'Tên vấn đề', 'TK Bug/Case', 'Tình trạng xử lý', 'Ghi chú']);
