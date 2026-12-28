@@ -71,7 +71,7 @@
     "'impact online'!A1:Z50",               // 7: Impact Online theo Tệp & theo Tháng
     "'Khách ký mới'!A1:H50",                // 8: Tỷ lệ chăm khách New & Tỷ lệ Inactive 2026
     "'TK chuyển QA'!A1:L100",               // 9: Theo dõi tiến độ xử lý TK của QA (gid=1643780377)
-    "'BC tuần fnb'!A1:F150"                 // 10: Báo cáo tuần FnB (gid=188603870)
+    "'BC tuần fnb'!A1:Z"                    // 10: Báo cáo tuần FnB (gid=188603870, tự mở rộng khi thêm dòng/cột)
   ];
 
   const NUI_TABS = [
@@ -527,93 +527,184 @@
       const n = parseInt(String(v || '').replace(/[^\d-]/g, ''), 10);
       return isNaN(n) ? 0 : n;
     };
+    const nonEmptyCells = r => (r || []).filter(c => String(c || '').trim() !== '');
+    const looksLikeHeader = r => {
+      const cells = nonEmptyCells(r).map(c => String(c).trim().toLowerCase());
+      if (cells.length < 2) return false;
+      const c0 = String((r || [])[0] || '').trim().toLowerCase();
+      if (c0 === 'stt' || c0 === '#' || c0.includes('ngày')) return true;
+      const joined = cells.join('|');
+      return (
+        joined.includes('số lượng') ||
+        joined.includes('tên vấn đề') ||
+        joined.includes('tk bug') ||
+        joined.includes('tình trạng') ||
+        joined.includes('nội dung') ||
+        joined.includes('ghi chú')
+      ) && !/^\d+$/.test(c0);
+    };
+
+    const rawBlocks = [];
+    let pendingTexts = [];
+    let curBlock = null;
+    let hadBlankSinceRow = false;
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const filled = nonEmptyCells(r);
+      if (!filled.length) {
+        hadBlankSinceRow = true;
+        continue;
+      }
+
+      if (filled.length === 1 && String(r[0] || '').trim() !== '' && !/^\d+$/.test(String(r[0] || '').trim())) {
+        if (curBlock && hadBlankSinceRow) {
+          rawBlocks.push(curBlock);
+          curBlock = null;
+        }
+        if (!curBlock) {
+          pendingTexts.push(String(r[0]).trim());
+          hadBlankSinceRow = false;
+          continue;
+        }
+      }
+
+      if ((!curBlock || hadBlankSinceRow) && looksLikeHeader(r)) {
+        if (curBlock) rawBlocks.push(curBlock);
+        curBlock = {
+          texts: pendingTexts.slice(),
+          headers: r.map(c => String(c || '').trim()),
+          rows: []
+        };
+        pendingTexts = [];
+        hadBlankSinceRow = false;
+        continue;
+      }
+
+      if (curBlock) {
+        curBlock.rows.push(r);
+        hadBlankSinceRow = false;
+      } else {
+        pendingTexts.push(filled.join(' · '));
+        hadBlankSinceRow = false;
+      }
+    }
+    if (curBlock) rawBlocks.push(curBlock);
+
+    const findBlockIdx = (predicate, excludeSet) => rawBlocks.findIndex((b, idx) => !excludeSet.has(idx) && predicate(b));
+    const used = new Set();
+
+    let b1Idx = findBlockIdx(b => {
+      const h = b.headers.join('|').toLowerCase();
+      return h.includes('tên vấn đề') && !h.includes('gian hàng') && !h.includes('tk');
+    }, used);
+    if (b1Idx < 0 && rawBlocks.length > 0) b1Idx = 0;
+    if (b1Idx >= 0) used.add(b1Idx);
+
+    let b2Idx = findBlockIdx(b => {
+      const h = b.headers.join('|').toLowerCase();
+      return h.includes('gian hàng') || h.includes('tk bug') || h.includes('ngày chuyển');
+    }, used);
+    if (b2Idx < 0 && rawBlocks.length > 1 && !used.has(1)) b2Idx = 1;
+    if (b2Idx >= 0) used.add(b2Idx);
+
+    let b3Idx = findBlockIdx(b => {
+      const h = b.headers.join('|').toLowerCase();
+      return h.includes('nội dung') || h.includes('ghi chú');
+    }, used);
+    if (b3Idx < 0 && rawBlocks.length > 2 && !used.has(2)) b3Idx = 2;
+    if (b3Idx >= 0) used.add(b3Idx);
+
+    const b1 = b1Idx >= 0 ? rawBlocks[b1Idx] : null;
+    const b2 = b2Idx >= 0 ? rawBlocks[b2Idx] : null;
+    const b3 = b3Idx >= 0 ? rawBlocks[b3Idx] : null;
 
     let intro = '';
     let sec1Title = '1. Tổng hợp số lượng theo nhóm vấn đề';
     let sec1Sub = '';
-    let sec1HdrIdx = -1;
-    let sec2Title = '2. Chi tiết TK Bug/Case và ngày chuyển';
-    let sec2HdrIdx = -1;
-    let sec3Title = 'Tổng hợp tình hình sự cố khách hàng F&B năm 2026';
-    let sec3HdrIdx = -1;
-
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i] || [];
-      const c0 = String(r[0] || '').trim();
-      const c1 = String(r[1] || '').trim();
-      const low0 = c0.toLowerCase();
-      const low1 = c1.toLowerCase();
-
-      if (i === 0 && c0 && !c0.startsWith('1.') && low0 !== 'stt') intro = c0;
-      if (/^1\.\s*tổng hợp/i.test(c0)) sec1Title = c0;
-      else if (low0.startsWith('tổng hợp từ dữ liệu')) sec1Sub = c0;
-      else if (sec1HdrIdx < 0 && low0 === 'stt' && low1.includes('vấn đề')) sec1HdrIdx = i;
-      else if (/^2\.\s*chi tiết/i.test(c0)) sec2Title = c0;
-      else if (sec2HdrIdx < 0 && low0.includes('ngày chuyển') && (low1.includes('gian hàng') || String(r[3] || '').toLowerCase().includes('tk'))) sec2HdrIdx = i;
-      else if (low0.includes('tình hình sự cố')) sec3Title = c0;
-      else if (sec3HdrIdx < 0 && low0 === 'stt' && low1.includes('nội dung')) sec3HdrIdx = i;
+    if (b1 && b1.texts.length) {
+      if (b1.texts.length >= 3) {
+        intro = b1.texts[0];
+        sec1Title = b1.texts[1];
+        sec1Sub = b1.texts.slice(2).join(' · ');
+      } else if (b1.texts.length === 2) {
+        if (b1.texts[0].length > 75) {
+          intro = b1.texts[0];
+          sec1Title = b1.texts[1];
+        } else {
+          sec1Title = b1.texts[0];
+          sec1Sub = b1.texts[1];
+        }
+      } else {
+        sec1Title = b1.texts[0];
+      }
     }
 
+    const sec1Headers = b1 ? b1.headers : ['STT', 'Tên vấn đề', 'Số lượng'];
     const issueRows = [];
     let issueTotal = 0;
-    if (sec1HdrIdx >= 0) {
-      const stopIdx = sec2HdrIdx > sec1HdrIdx ? sec2HdrIdx : rows.length;
-      for (let i = sec1HdrIdx + 1; i < stopIdx; i++) {
-        const r = rows[i] || [];
+    if (b1) {
+      b1.rows.forEach(r => {
         const stt = String(r[0] || '').trim();
         const name = String(r[1] || '').trim();
         const count = toNum(r[2]);
-        if (!stt && !name) continue;
-        if (/^2\./i.test(stt)) break;
-        if (/^tổng/i.test(name)) {
-          issueTotal = count;
-          break;
+        if (/^tổng/i.test(name) || /^tổng/i.test(stt)) {
+          issueTotal = count || toNum(r[1]);
+          return;
         }
         if (name) issueRows.push({ stt, issue: name, count });
-      }
+      });
     }
     if (!issueTotal) issueTotal = issueRows.reduce((s, x) => s + x.count, 0);
 
-    const ticketRows = [];
-    if (sec2HdrIdx >= 0) {
-      const stopIdx = sec3HdrIdx > sec2HdrIdx ? sec3HdrIdx : rows.length;
-      for (let i = sec2HdrIdx + 1; i < stopIdx; i++) {
-        const r = rows[i] || [];
-        const date = String(r[0] || '').trim();
-        const store = String(r[1] || '').trim();
-        const issue = String(r[2] || '').trim();
-        const ticketCode = String(r[3] || '').trim();
-        const status = String(r[4] || '').trim();
-        const extraNote = String(r[5] || '').trim();
-        if (date.toLowerCase().includes('tình hình sự cố')) break;
-        if (!date && !store && !ticketCode) continue;
-        ticketRows.push({ date, store, issue, ticketCode, status, extraNote });
-      }
-    }
+    const sec2Title = (b2 && b2.texts.length) ? b2.texts[0] : '2. Chi tiết TK Bug/Case và ngày chuyển';
+    const sec2Sub = (b2 && b2.texts.length > 1) ? b2.texts.slice(1).join(' · ') : '';
+    const sec2Headers = b2 ? b2.headers : ['Ngày chuyển', 'Gian hàng', 'Tên vấn đề', 'TK Bug/Case', 'Tình trạng xử lý'];
+    const ticketRows = b2 ? b2.rows.map(r => ({
+      date: String(r[0] || '').trim(),
+      store: String(r[1] || '').trim(),
+      issue: String(r[2] || '').trim(),
+      ticketCode: String(r[3] || '').trim(),
+      status: String(r[4] || '').trim(),
+      extraNote: String(r[5] || '').trim()
+    })).filter(t => t.date || t.store || t.issue || t.ticketCode) : [];
 
-    const incidentRows = [];
-    if (sec3HdrIdx >= 0) {
-      for (let i = sec3HdrIdx + 1; i < rows.length; i++) {
-        const r = rows[i] || [];
-        const stt = String(r[0] || '').trim();
-        const content = String(r[1] || '').trim();
-        const count = toNum(r[2]);
-        const note = String(r[3] || '').trim();
-        if (!stt && !content) continue;
-        incidentRows.push({ stt, content, count, note });
-      }
-    }
+    const sec3Title = (b3 && b3.texts.length) ? b3.texts[0] : 'Tổng hợp tình hình sự cố khách hàng F&B năm 2026';
+    const sec3Sub = (b3 && b3.texts.length > 1) ? b3.texts.slice(1).join(' · ') : '';
+    const sec3Headers = b3 ? b3.headers : ['STT', 'Nội dung', 'Số lượng', 'Ghi chú'];
+    const incidentRows = b3 ? b3.rows.map(r => ({
+      stt: String(r[0] || '').trim(),
+      content: String(r[1] || '').trim(),
+      count: toNum(r[2]),
+      note: String(r[3] || '').trim()
+    })).filter(it => it.stt || it.content) : [];
+
+    const extraTables = rawBlocks
+      .filter((_, idx) => !used.has(idx))
+      .map(b => ({
+        title: b.texts[0] || 'Bảng bổ sung',
+        sub: b.texts.slice(1).join(' · '),
+        headers: b.headers.filter(Boolean),
+        rows: b.rows
+      }));
 
     return {
       intro,
       sec1Title,
       sec1Sub,
+      sec1Headers,
       issueRows,
       issueTotal,
       sec2Title,
+      sec2Sub,
+      sec2Headers,
       ticketRows,
       sec3Title,
-      incidentRows
+      sec3Sub,
+      sec3Headers,
+      incidentRows,
+      extraTables,
+      trailingNotes: pendingTexts
     };
   }
 
@@ -7752,9 +7843,9 @@
                 <table class="nui-table">
                   <thead>
                     <tr>
-                      <th>STT</th>
-                      <th class="l">Tên vấn đề</th>
-                      <th>Số lượng</th>
+                      <th>${esc(fnb.sec1Headers?.[0] || 'STT')}</th>
+                      <th class="l">${esc(fnb.sec1Headers?.[1] || 'Tên vấn đề')}</th>
+                      <th>${esc(fnb.sec1Headers?.[2] || 'Số lượng')}</th>
                       <th>Tỷ trọng</th>
                     </tr>
                   </thead>
@@ -7786,7 +7877,7 @@
             <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
               <div>
                 <h4 class="nui-card-title">🎫 ${esc(fnb.sec2Title)} (${shownTickets.length}/${allTickets.length} ticket)</h4>
-                <div class="nui-card-sub">Theo dõi từng mã TK Bug/Case theo gian hàng và trạng thái xử lý</div>
+                <div class="nui-card-sub">${esc(fnb.sec2Sub || 'Theo dõi từng mã TK Bug/Case theo gian hàng và trạng thái xử lý')}</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <div class="nui-seg-group">
@@ -7803,11 +7894,11 @@
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Ngày chuyển</th>
-                    <th class="l">Gian hàng</th>
-                    <th class="l">Tên vấn đề</th>
-                    <th>TK Bug/Case</th>
-                    <th>Tình trạng xử lý</th>
+                    <th>${esc(fnb.sec2Headers?.[0] || 'Ngày chuyển')}</th>
+                    <th class="l">${esc(fnb.sec2Headers?.[1] || 'Gian hàng')}</th>
+                    <th class="l">${esc(fnb.sec2Headers?.[2] || 'Tên vấn đề')}</th>
+                    <th>${esc(fnb.sec2Headers?.[3] || 'TK Bug/Case')}</th>
+                    <th>${esc(fnb.sec2Headers?.[4] || 'Tình trạng xử lý')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -7831,17 +7922,17 @@
             <div class="nui-card-head">
               <div>
                 <h4 class="nui-card-title">🚨 ${esc(fnb.sec3Title)}</h4>
-                <div class="nui-card-sub">Tổng hợp các nhóm sự cố trọng yếu ảnh hưởng đến trải nghiệm và giữ chân khách hàng F&amp;B</div>
+                <div class="nui-card-sub">${esc(fnb.sec3Sub || 'Tổng hợp các nhóm sự cố trọng yếu ảnh hưởng đến trải nghiệm và giữ chân khách hàng F&B')}</div>
               </div>
             </div>
             <div class="nui-table-wrap">
               <table class="nui-table">
                 <thead>
                   <tr>
-                    <th>STT</th>
-                    <th class="l">Nội dung</th>
-                    <th>Số lượng</th>
-                    <th class="l">Ghi chú</th>
+                    <th>${esc(fnb.sec3Headers?.[0] || 'STT')}</th>
+                    <th class="l">${esc(fnb.sec3Headers?.[1] || 'Nội dung')}</th>
+                    <th>${esc(fnb.sec3Headers?.[2] || 'Số lượng')}</th>
+                    <th class="l">${esc(fnb.sec3Headers?.[3] || 'Ghi chú')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -7859,6 +7950,27 @@
               </table>
             </div>
           </div>
+          ${(fnb.extraTables || []).map(tbl => `
+            <div class="nui-card" style="background:var(--nui-surface);margin-top:14px">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📌 ${esc(tbl.title)}</h4>
+                  ${tbl.sub ? `<div class="nui-card-sub">${esc(tbl.sub)}</div>` : ''}
+                </div>
+              </div>
+              <div class="nui-table-wrap">
+                <table class="nui-table">
+                  <thead>
+                    <tr>${tbl.headers.map((h, hIdx) => `<th class="${hIdx === 1 || hIdx >= 2 && isNaN(Number(tbl.rows[0]?.[hIdx])) ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr>
+                  </thead>
+                  <tbody>
+                    ${tbl.rows.map(r => `<tr>${tbl.headers.map((_, cIdx) => `<td class="${cIdx === 1 ? 'l' : ''}" style="${cIdx !== 1 ? 'text-align:center' : 'white-space:normal;line-height:1.4'}">${esc(r[cIdx] ?? '–')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${Math.max(1, tbl.headers.length)}" style="text-align:center;padding:16px;color:var(--nui-mut)">Không có dữ liệu</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `).join('')}
+          ${(fnb.trailingNotes && fnb.trailingNotes.length) ? `<div style="margin-top:10px;padding:10px 14px;border-radius:10px;background:rgba(148,163,184,0.08);font-size:12.5px;color:var(--nui-mut);white-space:pre-line">${esc(fnb.trailingNotes.join('\n'))}</div>` : ''}
         </div>
       </div>
     `;
