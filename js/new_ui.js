@@ -9,7 +9,7 @@
   const NEW_TAB_KEY = 'tc_new_dashboard_tab';
   const SIDEBAR_COLLAPSED_KEY = 'tc_new_sidebar_collapsed';
   const SIDEBAR_EXPANDED_KEY = 'tc_new_sidebar_expanded';
-  const CACHE_KEY_NUI_GS = 'nui_google_sheets_v2';
+  const CACHE_KEY_NUI_GS = 'nui_google_sheets_v3';
   const CACHE_KEY_NUI_OFFLINE_EFF = 'nui_offline_eff_v1';
   const CACHE_KEY_NUI_TIEN_ONLINE = 'nui_tien_online_v1';
   const CACHE_KEY_NUI_ONLINE_EFF = 'nui_online_eff_monthly_v2';
@@ -70,7 +70,8 @@
     "'Impact theo tệp /ngành hàng'!A1:Z30", // 6: Impact theo Nguồn Data & Ngành hàng / Sản phẩm
     "'impact online'!A1:Z50",               // 7: Impact Online theo Tệp & theo Tháng
     "'Khách ký mới'!A1:H50",                // 8: Tỷ lệ chăm khách New & Tỷ lệ Inactive 2026
-    "'TK chuyển QA'!A1:L100"                // 9: Theo dõi tiến độ xử lý TK của QA (gid=1643780377)
+    "'TK chuyển QA'!A1:L100",               // 9: Theo dõi tiến độ xử lý TK của QA (gid=1643780377)
+    "'BC tuần fnb'!A1:F150"                 // 10: Báo cáo tuần FnB (gid=188603870)
   ];
 
   const NUI_TABS = [
@@ -142,6 +143,13 @@
       icon: '💻',
       label: 'Phần cứng Offline',
       subItems: []
+    },
+    {
+      id: 'bc_tuan_fnb',
+      num: 'Tab 9',
+      icon: '🍔',
+      label: 'BC Tuần FnB',
+      subItems: []
     }
   ];
 
@@ -166,7 +174,8 @@
     khachKyMoiCareRaw: null,
     khachKyMoiInactiveTitle: '',
     khachKyMoiInactiveRaw: null,
-    qaTicketData: null
+    qaTicketData: null,
+    bcTuanFnbData: null
   };
 
   const NUI_OFFLINE_EFF_STATE = {
@@ -292,6 +301,8 @@
     tab8PcTeam: 'all',
     tab8PcSearch: '',
     tab8PcSort: { k: 'total', dir: -1 },
+    tab9FnbStatus: 'all',
+    tab9FnbSearch: '',
     charts: {}
   };
 
@@ -510,6 +521,102 @@
     };
   }
 
+  function parseBcTuanFnbSheet(rows) {
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const toNum = v => {
+      const n = parseInt(String(v || '').replace(/[^\d-]/g, ''), 10);
+      return isNaN(n) ? 0 : n;
+    };
+
+    let intro = '';
+    let sec1Title = '1. Tổng hợp số lượng theo nhóm vấn đề';
+    let sec1Sub = '';
+    let sec1HdrIdx = -1;
+    let sec2Title = '2. Chi tiết TK Bug/Case và ngày chuyển';
+    let sec2HdrIdx = -1;
+    let sec3Title = 'Tổng hợp tình hình sự cố khách hàng F&B năm 2026';
+    let sec3HdrIdx = -1;
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || [];
+      const c0 = String(r[0] || '').trim();
+      const c1 = String(r[1] || '').trim();
+      const low0 = c0.toLowerCase();
+      const low1 = c1.toLowerCase();
+
+      if (i === 0 && c0 && !c0.startsWith('1.') && low0 !== 'stt') intro = c0;
+      if (/^1\.\s*tổng hợp/i.test(c0)) sec1Title = c0;
+      else if (low0.startsWith('tổng hợp từ dữ liệu')) sec1Sub = c0;
+      else if (sec1HdrIdx < 0 && low0 === 'stt' && low1.includes('vấn đề')) sec1HdrIdx = i;
+      else if (/^2\.\s*chi tiết/i.test(c0)) sec2Title = c0;
+      else if (sec2HdrIdx < 0 && low0.includes('ngày chuyển') && (low1.includes('gian hàng') || String(r[3] || '').toLowerCase().includes('tk'))) sec2HdrIdx = i;
+      else if (low0.includes('tình hình sự cố')) sec3Title = c0;
+      else if (sec3HdrIdx < 0 && low0 === 'stt' && low1.includes('nội dung')) sec3HdrIdx = i;
+    }
+
+    const issueRows = [];
+    let issueTotal = 0;
+    if (sec1HdrIdx >= 0) {
+      const stopIdx = sec2HdrIdx > sec1HdrIdx ? sec2HdrIdx : rows.length;
+      for (let i = sec1HdrIdx + 1; i < stopIdx; i++) {
+        const r = rows[i] || [];
+        const stt = String(r[0] || '').trim();
+        const name = String(r[1] || '').trim();
+        const count = toNum(r[2]);
+        if (!stt && !name) continue;
+        if (/^2\./i.test(stt)) break;
+        if (/^tổng/i.test(name)) {
+          issueTotal = count;
+          break;
+        }
+        if (name) issueRows.push({ stt, issue: name, count });
+      }
+    }
+    if (!issueTotal) issueTotal = issueRows.reduce((s, x) => s + x.count, 0);
+
+    const ticketRows = [];
+    if (sec2HdrIdx >= 0) {
+      const stopIdx = sec3HdrIdx > sec2HdrIdx ? sec3HdrIdx : rows.length;
+      for (let i = sec2HdrIdx + 1; i < stopIdx; i++) {
+        const r = rows[i] || [];
+        const date = String(r[0] || '').trim();
+        const store = String(r[1] || '').trim();
+        const issue = String(r[2] || '').trim();
+        const ticketCode = String(r[3] || '').trim();
+        const status = String(r[4] || '').trim();
+        const extraNote = String(r[5] || '').trim();
+        if (date.toLowerCase().includes('tình hình sự cố')) break;
+        if (!date && !store && !ticketCode) continue;
+        ticketRows.push({ date, store, issue, ticketCode, status, extraNote });
+      }
+    }
+
+    const incidentRows = [];
+    if (sec3HdrIdx >= 0) {
+      for (let i = sec3HdrIdx + 1; i < rows.length; i++) {
+        const r = rows[i] || [];
+        const stt = String(r[0] || '').trim();
+        const content = String(r[1] || '').trim();
+        const count = toNum(r[2]);
+        const note = String(r[3] || '').trim();
+        if (!stt && !content) continue;
+        incidentRows.push({ stt, content, count, note });
+      }
+    }
+
+    return {
+      intro,
+      sec1Title,
+      sec1Sub,
+      issueRows,
+      issueTotal,
+      sec2Title,
+      ticketRows,
+      sec3Title,
+      incidentRows
+    };
+  }
+
   function applyNuiValueRanges(valueRanges, source, timeStr) {
     if (!Array.isArray(valueRanges) || valueRanges.length < 8) return;
 
@@ -553,6 +660,7 @@
       ? kkmVals.slice(inactHdrIdx).filter(r => r.some(c => String(c || '').trim() !== ''))
       : null;
     NUI_GS_STATE.qaTicketData = parseQaTicketSheet(valueRanges[9]?.values || []);
+    NUI_GS_STATE.bcTuanFnbData = parseBcTuanFnbSheet(valueRanges[10]?.values || []);
 
     NUI_GS_STATE.loaded = true;
     NUI_GS_STATE.error = '';
@@ -2100,7 +2208,7 @@
     if (val == null || isNaN(val)) return '';
     const id = chart && chart.canvas ? chart.canvas.id : '';
     if (id === 'nuiChartActiveRate' || id === 'nuiChartOnlineImpact') return `${Number(val).toFixed(1)}%`;
-    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion') return `${Math.round(val)}`;
+    if (id === 'nuiChartHeadcount' || id === 'nuiChartDataTonOnline' || id === 'nuiChartDataTonOfflineOwner' || id === 'nuiChartDataTonOfflinePoolProv' || id === 'nuiChartOnlineEffStaff' || id === 'nuiChartQaMonthly' || id === 'nuiChartQaRegion' || id === 'nuiChartFnbIssues') return `${Math.round(val)}`;
     if (id === 'nuiChartOnlineEffHourly') return Number(val) > 0 ? Number(val).toFixed(1) : '';
     if (id === 'nuiChartOfflineHours') return `${Number(val).toFixed(2)}h`;
     if (id === 'nuiChartOfflineAtc' || id === 'nuiChartOnlineTienSc') return `${Number(val).toFixed(2)}`;
@@ -2304,6 +2412,7 @@
     else if (t === 'tieptrienkhai') renderTab6TiepTrienKhai(body);
     else if (t === 'qa_tiendo') renderTab7QaTicket(body);
     else if (t === 'phancung_offline') renderTab8PhanCungOffline(body);
+    else if (t === 'bc_tuan_fnb') renderTab9BcTuanFnb(body);
 
     if (provScrollTop && $('nuiProvMselList')) {
       $('nuiProvMselList').scrollTop = provScrollTop;
@@ -7537,6 +7646,301 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     a.download = `doanh_thu_phan_cung_offline_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  };
+
+  /* ========================================================================
+     TAB 9: BÁO CÁO TUẦN FnB (Sheet: BC tuần fnb - gid=188603870)
+     ======================================================================== */
+  function fnbStatusCategory(status) {
+    const s = String(status || '').trim().toLowerCase();
+    if (s.includes('xong') || s.includes('hoàn tất')) return 'done';
+    if (s.includes('đang xử lý')) return 'in_progress';
+    if (s.includes('mới tạo')) return 'new';
+    return 'other';
+  }
+
+  function fnbStatusChip(status) {
+    const cat = fnbStatusCategory(status);
+    const cls = cat === 'done' ? 'ok' : (cat === 'in_progress' ? 'warn' : (cat === 'new' ? 'bad' : 'info'));
+    return `<span class="nui-chip ${cls}">${esc(status || '–')}</span>`;
+  }
+
+  function renderTab9BcTuanFnb(body) {
+    const fnb = NUI_GS_STATE.bcTuanFnbData;
+    if (!fnb) {
+      if (NUI_GS_STATE.loading || !NUI_GS_STATE.loaded) {
+        body.innerHTML = loadingCard('Đang tải dữ liệu sheet "BC tuần fnb" qua Google Service Account…');
+        return;
+      }
+      body.innerHTML = missingDataCard(
+        'Báo cáo Tuần FnB',
+        NUI_GS_STATE.error || 'Chưa đọc được dữ liệu từ sheet "BC tuần fnb".',
+        'Kiểm tra quyền Service Account và tên tab "BC tuần fnb" trong spreadsheet chính.'
+      );
+      return;
+    }
+
+    const issues = fnb.issueRows || [];
+    const sortedIssues = [...issues].sort((a, b) => b.count - a.count || a.issue.localeCompare(b.issue, 'vi'));
+    const topIssue = sortedIssues[0];
+    const topIssuePct = (topIssue && fnb.issueTotal) ? (topIssue.count * 100 / fnb.issueTotal) : 0;
+
+    const allTickets = fnb.ticketRows || [];
+    const doneCnt = allTickets.filter(t => fnbStatusCategory(t.status) === 'done').length;
+    const progCnt = allTickets.filter(t => fnbStatusCategory(t.status) === 'in_progress').length;
+    const newCnt = allTickets.filter(t => fnbStatusCategory(t.status) === 'new').length;
+
+    const selStatus = ['all', 'done', 'in_progress', 'new'].includes(NUI_STATE.tab9FnbStatus) ? NUI_STATE.tab9FnbStatus : 'all';
+    const q = (NUI_STATE.tab9FnbSearch || '').trim().toLowerCase();
+    const shownTickets = allTickets.filter(t => {
+      if (selStatus !== 'all' && fnbStatusCategory(t.status) !== selStatus) return false;
+      if (q) {
+        const hay = `${t.date} ${t.store} ${t.issue} ${t.ticketCode} ${t.status} ${t.extraNote}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const incidents = fnb.incidentRows || [];
+    const totalIncidentRow = incidents.find(x => x.content.toLowerCase().includes('tổng số case'));
+    const totalIncidents = totalIncidentRow ? totalIncidentRow.count : (incidents[0] ? incidents[0].count : 0);
+    const keyIncidentSub = incidents.slice(1, 5).map(x => {
+      const shortLabel = x.content.replace(/^Case\s*/i, '');
+      return `${esc(shortLabel)}: <b>${n0(x.count)}</b>`;
+    }).join(' · ');
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="nui-card" style="background:var(--nui-surface-2)">
+          <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
+            <div>
+              <h3 class="nui-card-title">🍔 Báo Cáo Tuần FnB (Lỗi &amp; TK Bug/Case)</h3>
+              <div class="nui-card-sub">Nguồn: Sheet <b>BC tuần fnb</b> (gid=188603870)${fnb.sec1Sub ? ` · ${esc(fnb.sec1Sub)}` : ''} · Cập nhật lúc ${esc(NUI_GS_STATE.timeStr || '–')}</div>
+            </div>
+            <button type="button" class="nui-btn-sm nui-btn-primary" onclick="nuiExportBcTuanFnbCsv()">⬇ Xuất CSV BC Tuần FnB</button>
+          </div>
+
+          ${fnb.intro ? `<div style="margin-bottom:14px;padding:10px 14px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.22);font-size:13px;line-height:1.5">${esc(fnb.intro)}</div>` : ''}
+
+          <div class="nui-kpi-grid" style="margin-bottom:14px">
+            ${kpiCard('📋 Tổng Trường Hợp Chuyển', `${n0(fnb.issueTotal)} ca`, `${issues.length} nhóm vấn đề${fnb.sec1Sub ? ` · ${esc(fnb.sec1Sub.replace(/^Tổng hợp từ dữ liệu\s*/i, ''))}` : ''}`, '#38bdf8')}
+            ${kpiCard('🔥 Nhóm Vấn Đề Cao Nhất', topIssue ? `${n0(topIssue.count)} ca (${nf(topIssuePct, 1)}%)` : '–', topIssue ? esc(topIssue.issue) : '–', '#f59e0b', 'color:var(--nui-warn)')}
+            ${kpiCard('🎫 Chi Tiết TK Bug/Case', `${n0(allTickets.length)} ticket`, `Đã xong: <b style="color:var(--nui-ok)">${n0(doneCnt)}</b> · Đang xử lý: <b style="color:var(--nui-warn)">${n0(progCnt)}</b> · Mới tạo: <b style="color:var(--nui-bad)">${n0(newCnt)}</b>`, '#a855f7')}
+            ${kpiCard('🚨 Sự Cố Khách Hàng F&B 2026', `${n0(totalIncidents)} ca`, keyIncidentSub || `${incidents.length} chỉ tiêu theo dõi`, '#f43f5e')}
+          </div>
+
+          <div class="nui-grid-2" style="margin-bottom:14px">
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📊 Phân Bổ Số Lượng Theo Nhóm Vấn Đề</h4>
+                  <div class="nui-card-sub">Xếp hạng từ cao xuống thấp (${issues.length} nhóm · Tổng ${n0(fnb.issueTotal)} ca)</div>
+                </div>
+              </div>
+              <div class="nui-chart-wrap" style="height:${Math.max(290, sortedIssues.length * 32 + 40)}px"><canvas id="nuiChartFnbIssues"></canvas></div>
+            </div>
+
+            <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card-head">
+                <div>
+                  <h4 class="nui-card-title">📑 ${esc(fnb.sec1Title)}</h4>
+                  <div class="nui-card-sub">${esc(fnb.sec1Sub || 'Chi tiết số lượng & tỷ trọng từng nhóm vấn đề')}</div>
+                </div>
+              </div>
+              <div class="nui-table-wrap">
+                <table class="nui-table">
+                  <thead>
+                    <tr>
+                      <th>STT</th>
+                      <th class="l">Tên vấn đề</th>
+                      <th>Số lượng</th>
+                      <th>Tỷ trọng</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${issues.map(it => {
+                      const pct = fnb.issueTotal ? (it.count * 100 / fnb.issueTotal) : 0;
+                      return `<tr>
+                        <td style="text-align:center;color:var(--nui-mut)">${esc(it.stt)}</td>
+                        <td class="l" style="white-space:normal;line-height:1.4;font-weight:600">${esc(it.issue)}</td>
+                        <td style="text-align:center;font-weight:800;color:var(--nui-accent)">${n0(it.count)}</td>
+                        <td style="text-align:center"><span class="nui-chip info">${nf(pct, 1)}%</span></td>
+                      </tr>`;
+                    }).join('') || '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td style="text-align:center">∑</td>
+                      <td class="l">Tổng cộng</td>
+                      <td style="text-align:center">${n0(fnb.issueTotal)}</td>
+                      <td style="text-align:center">100,0%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface);margin-bottom:14px">
+            <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
+              <div>
+                <h4 class="nui-card-title">🎫 ${esc(fnb.sec2Title)} (${shownTickets.length}/${allTickets.length} ticket)</h4>
+                <div class="nui-card-sub">Theo dõi từng mã TK Bug/Case theo gian hàng và trạng thái xử lý</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <div class="nui-seg-group">
+                  <button type="button" class="nui-seg-btn is-online${selStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('all')">Tất cả (${allTickets.length})</button>
+                  <button type="button" class="nui-seg-btn is-online${selStatus === 'done' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('done')">Đã xong (${doneCnt})</button>
+                  <button type="button" class="nui-seg-btn is-offline${selStatus === 'in_progress' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('in_progress')">Đang xử lý (${progCnt})</button>
+                  <button type="button" class="nui-seg-btn is-offline${selStatus === 'new' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('new')">Mới tạo (${newCnt})</button>
+                </div>
+                <input id="nuiInp_tab9FnbTicket" type="text" placeholder="🔍 Tìm gian hàng, mã TT, lỗi..." value="${esc(NUI_STATE.tab9FnbSearch)}" oninput="nuiSetTab9FnbSearch(this.value)" style="width:220px;font-size:12px;padding:6px 10px">
+              </div>
+            </div>
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Ngày chuyển</th>
+                    <th class="l">Gian hàng</th>
+                    <th class="l">Tên vấn đề</th>
+                    <th>TK Bug/Case</th>
+                    <th>Tình trạng xử lý</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${shownTickets.map((t, idx) => `<tr>
+                    <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                    <td style="text-align:center;font-weight:700">${esc(t.date || '–')}</td>
+                    <td class="l" style="font-weight:700;color:var(--nui-accent)">${esc(t.store || '–')}</td>
+                    <td class="l" style="white-space:normal;line-height:1.45;min-width:240px">
+                      <div style="font-weight:600">${esc(t.issue)}</div>
+                      ${t.extraNote ? `<div style="margin-top:4px;padding:4px 8px;border-left:2px solid var(--nui-warn);background:rgba(245,158,11,0.08);font-size:11.5px;color:var(--nui-mut);white-space:pre-line">${esc(t.extraNote)}</div>` : ''}
+                    </td>
+                    <td style="text-align:center;font-family:monospace;font-weight:700">${esc(t.ticketCode || '–')}</td>
+                    <td style="text-align:center">${fnbStatusChip(t.status)}</td>
+                  </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có ticket phù hợp bộ lọc</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="nui-card" style="background:var(--nui-surface)">
+            <div class="nui-card-head">
+              <div>
+                <h4 class="nui-card-title">🚨 ${esc(fnb.sec3Title)}</h4>
+                <div class="nui-card-sub">Tổng hợp các nhóm sự cố trọng yếu ảnh hưởng đến trải nghiệm và giữ chân khách hàng F&amp;B</div>
+              </div>
+            </div>
+            <div class="nui-table-wrap">
+              <table class="nui-table">
+                <thead>
+                  <tr>
+                    <th>STT</th>
+                    <th class="l">Nội dung</th>
+                    <th>Số lượng</th>
+                    <th class="l">Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${incidents.map(it => {
+                    const isCritical = /hủy|bỏ phần mềm|gay gắt/i.test(it.content);
+                    const isTotal = /tổng số case/i.test(it.content);
+                    return `<tr style="${isTotal ? 'background:rgba(56,189,248,0.08);font-weight:700' : (isCritical ? 'background:rgba(244,63,94,0.06)' : '')}">
+                      <td style="text-align:center;color:var(--nui-mut)">${esc(it.stt)}</td>
+                      <td class="l" style="font-weight:700;color:${isCritical ? 'var(--nui-bad)' : 'inherit'}">${esc(it.content)}</td>
+                      <td style="text-align:center;font-weight:800;font-size:14px;color:${isCritical ? 'var(--nui-bad)' : 'var(--nui-accent)'}">${n0(it.count)}</td>
+                      <td class="l" style="white-space:normal;line-height:1.45;white-space:pre-line">${esc(it.note || '–')}</td>
+                    </tr>`;
+                  }).join('') || '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    drawTab9FnbCharts(sortedIssues);
+  }
+
+  function drawTab9FnbCharts(sortedIssues) {
+    if (!sortedIssues || !sortedIssues.length) {
+      destroyNuiChart('nuiChartFnbIssues');
+      return;
+    }
+    const wrapLabel = (str, maxLen = 24) => {
+      const s = String(str || '').trim();
+      if (s.length <= maxLen) return s;
+      const words = s.split(/\s+/);
+      const lines = [];
+      let cur = '';
+      words.forEach(w => {
+        if (!cur) cur = w;
+        else if ((cur + ' ' + w).length <= maxLen) cur += ' ' + w;
+        else { lines.push(cur); cur = w; }
+      });
+      if (cur) lines.push(cur);
+      return lines;
+    };
+    const palette = ['#f43f5e', '#f59e0b', '#fb923c', '#38bdf8', '#a855f7', '#10b981', '#0ea5e9', '#6366f1', '#ec4899', '#14b8a6'];
+    makeNuiChart('nuiChartFnbIssues', {
+      type: 'bar',
+      data: {
+        labels: sortedIssues.map(x => wrapLabel(x.issue, 24)),
+        datasets: [{
+          label: 'Số lượng ca',
+          data: sortedIssues.map(x => x.count),
+          backgroundColor: sortedIssues.map((_, i) => palette[i % palette.length]),
+          borderRadius: 5
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, ticks: { precision: 0 } },
+          y: { ticks: { autoSkip: false, font: { size: 11 } } }
+        }
+      }
+    });
+  }
+
+  window.nuiSetTab9FnbStatus = function (st) {
+    NUI_STATE.tab9FnbStatus = ['all', 'done', 'in_progress', 'new'].includes(st) ? st : 'all';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiSetTab9FnbSearch = function (v) {
+    NUI_STATE.tab9FnbSearch = v || '';
+    renderActiveNewUiTab();
+  };
+
+  window.nuiExportBcTuanFnbCsv = function () {
+    const fnb = NUI_GS_STATE.bcTuanFnbData;
+    if (!fnb) return;
+    const lines = [
+      ['BÁO CÁO TUẦN FnB'],
+      fnb.intro ? [fnb.intro] : [],
+      [],
+      [fnb.sec1Title],
+      ['STT', 'Tên vấn đề', 'Số lượng']
+    ].filter(Boolean);
+    (fnb.issueRows || []).forEach(it => lines.push([it.stt, it.issue, it.count]));
+    lines.push(['', 'Tổng cộng', fnb.issueTotal || 0]);
+    lines.push([], [fnb.sec2Title], ['Ngày chuyển', 'Gian hàng', 'Tên vấn đề', 'TK Bug/Case', 'Tình trạng xử lý', 'Ghi chú']);
+    (fnb.ticketRows || []).forEach(t => lines.push([t.date, t.store, t.issue, t.ticketCode, t.status, t.extraNote]));
+    lines.push([], [fnb.sec3Title], ['STT', 'Nội dung', 'Số lượng', 'Ghi chú']);
+    (fnb.incidentRows || []).forEach(it => lines.push([it.stt, it.content, it.count, it.note]));
+
+    const csv = '\ufeff' + lines.map(l => l.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `bc_tuan_fnb_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   };
 
