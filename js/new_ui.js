@@ -8025,66 +8025,90 @@
             }
 
             const issuesHtml = `
-              <div class="nui-grid-2">
-                <div class="nui-card" style="background:var(--nui-surface)">
-                  <div class="nui-card-head">
-                    <div>
-                      <h4 class="nui-card-title">📊 Phân Bổ Số Lượng Theo Nhóm Vấn Đề</h4>
-                      <div class="nui-card-sub">Xếp hạng từ cao xuống thấp (${issues.length} nhóm · Tổng ${n0(fnb.issueTotal)} ca)</div>
-                    </div>
+              <div class="nui-card" style="background:var(--nui-surface)">
+                <div class="nui-card-head">
+                  <div>
+                    <h4 class="nui-card-title">📑 Mục ${fnb.sec1Order || 3} · ${esc(fnb.sec1Title)} (${n0(fnb.issueTotal)} ca)</h4>
+                    <div class="nui-card-sub">${esc(fnb.sec1Sub || 'Chi tiết số lượng & tỷ trọng từng nhóm vấn đề')}</div>
                   </div>
-                  <div class="nui-chart-wrap" style="height:${Math.max(290, sortedIssues.length * 32 + 40)}px"><canvas id="nuiChartFnbIssues"></canvas></div>
                 </div>
-
-                <div class="nui-card" style="background:var(--nui-surface)">
-                  <div class="nui-card-head">
-                    <div>
-                      <h4 class="nui-card-title">📑 Mục ${fnb.sec1Order || 3} · ${esc(fnb.sec1Title)}</h4>
-                      <div class="nui-card-sub">${esc(fnb.sec1Sub || 'Chi tiết số lượng & tỷ trọng từng nhóm vấn đề')}</div>
+                <div class="nui-grid-2">
+                  <div class="nui-card" style="background:var(--nui-surface-2)">
+                    <div class="nui-card-head">
+                      <div>
+                        <h4 class="nui-card-title">📊 Phân Bổ Số Lượng Theo Nhóm Vấn Đề</h4>
+                        <div class="nui-card-sub">Xếp hạng từ cao xuống thấp (${issues.length} nhóm · Tổng ${n0(fnb.issueTotal)} ca)</div>
+                      </div>
                     </div>
+                    <div class="nui-chart-wrap" style="height:${Math.max(290, sortedIssues.length * 32 + 40)}px"><canvas id="nuiChartFnbIssues"></canvas></div>
                   </div>
-                  <div class="nui-table-wrap">
-                    <table class="nui-table">
-                      <thead>
-                        <tr>
-                          <th>${esc(fnb.sec1Headers?.[0] || 'STT')}</th>
-                          <th class="l">${esc(fnb.sec1Headers?.[1] || 'Tên vấn đề')}</th>
-                          <th>${esc(fnb.sec1Headers?.[2] || 'Số lượng')}</th>
-                          <th>Tỷ trọng</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${issues.map(it => {
-                          const pct = fnb.issueTotal ? (it.count * 100 / fnb.issueTotal) : 0;
-                          return `<tr>
-                            <td style="text-align:center;color:var(--nui-mut)">${esc(it.stt)}</td>
-                            <td class="l" style="white-space:normal;line-height:1.4;font-weight:600">${esc(it.issue)}</td>
-                            <td style="text-align:center;font-weight:800;color:var(--nui-accent)">${n0(it.count)}</td>
-                            <td style="text-align:center"><span class="nui-chip info">${nf(pct, 1)}%</span></td>
-                          </tr>`;
-                        }).join('') || '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
-                      </tbody>
-                      <tfoot>
-                        <tr>
-                          <td style="text-align:center">∑</td>
-                          <td class="l">Tổng cộng</td>
-                          <td style="text-align:center">${n0(fnb.issueTotal)}</td>
-                          <td style="text-align:center">100,0%</td>
-                        </tr>
-                      </tfoot>
-                    </table>
+
+                  <div class="nui-card" style="background:var(--nui-surface-2)">
+                    <div class="nui-card-head">
+                      <div>
+                        <h4 class="nui-card-title">📋 Bảng Tổng Hợp Theo Nhóm Vấn Đề</h4>
+                        <div class="nui-card-sub">${issues.length} nhóm · Tổng cộng ${n0(fnb.issueTotal)} ca</div>
+                      </div>
+                    </div>
+                    <div class="nui-table-wrap">
+                      <table class="nui-table">
+                        <thead>
+                          <tr>
+                            <th>${esc(fnb.sec1Headers?.[0] || 'STT')}</th>
+                            <th class="l">${esc(fnb.sec1Headers?.[1] || 'Tên vấn đề')}</th>
+                            <th>${esc(fnb.sec1Headers?.[2] || 'Số lượng')}</th>
+                            <th>Tỷ trọng</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${issues.map(it => {
+                            const pct = fnb.issueTotal ? (it.count * 100 / fnb.issueTotal) : 0;
+                            return `<tr>
+                              <td style="text-align:center;color:var(--nui-mut)">${esc(it.stt)}</td>
+                              <td class="l" style="white-space:normal;line-height:1.4;font-weight:600">${esc(it.issue)}</td>
+                              <td style="text-align:center;font-weight:800;color:var(--nui-accent)">${n0(it.count)}</td>
+                              <td style="text-align:center"><span class="nui-chip info">${nf(pct, 1)}%</span></td>
+                            </tr>`;
+                          }).join('') || '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có dữ liệu</td></tr>'}
+                        </tbody>
+                        <tfoot>
+                          <tr>
+                            <td style="text-align:center">∑</td>
+                            <td class="l">Tổng cộng</td>
+                            <td style="text-align:center">${n0(fnb.issueTotal)}</td>
+                            <td style="text-align:center">100,0%</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
                   </div>
                 </div>
               </div>
             `;
 
             const ticketsHtml = `
-              <div style="display:flex;flex-direction:column;gap:14px">
-                <div class="nui-grid-2">
-                  <div class="nui-card" style="background:var(--nui-surface)">
+              <div class="nui-card" style="background:var(--nui-surface)">
+                <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
+                  <div>
+                    <h4 class="nui-card-title">🎫 Mục ${fnb.sec2Order || 4} · ${esc(fnb.sec2Title)} (${shownTickets.length}/${allTickets.length} ticket)${selExactStatus !== 'all' ? ` · <span class="nui-chip info">${esc(selExactStatus)}</span>` : ''}</h4>
+                    <div class="nui-card-sub">${esc(fnb.sec2Sub || 'Tổng hợp theo trạng thái & chi tiết từng mã TK Bug/Case theo gian hàng')}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <div class="nui-seg-group">
+                      <button type="button" class="nui-seg-btn is-online${selStatus === 'all' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('all')">Tất cả (${allTickets.length})</button>
+                      <button type="button" class="nui-seg-btn is-online${selStatus === 'done' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('done')">Đã xong (${doneCnt})</button>
+                      <button type="button" class="nui-seg-btn is-offline${selStatus === 'in_progress' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('in_progress')">Đang xử lý (${progCnt})</button>
+                      <button type="button" class="nui-seg-btn is-offline${selStatus === 'new' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('new')">Mới tạo (${newCnt})</button>
+                    </div>
+                    <input id="nuiInp_tab9FnbTicket" type="text" placeholder="🔍 Tìm gian hàng, mã TT, lỗi..." value="${esc(NUI_STATE.tab9FnbSearch)}" oninput="nuiSetTab9FnbSearch(this.value)" style="width:220px;font-size:12px;padding:6px 10px">
+                  </div>
+                </div>
+
+                <div class="nui-grid-2" style="margin-bottom:14px">
+                  <div class="nui-card" style="background:var(--nui-surface-2)">
                     <div class="nui-card-head" style="flex-wrap:wrap;gap:8px">
                       <div>
-                        <h4 class="nui-card-title">📊 Mục ${fnb.sec2Order || 4} · Group SL Ticket Theo Trạng Thái (${allTickets.length} ticket)</h4>
+                        <h4 class="nui-card-title">📊 Group SL Ticket Theo Trạng Thái (${allTickets.length} ticket)</h4>
                         <div class="nui-card-sub">Nhóm chính: Đã xong <b>${n0(doneCnt)}</b> · Đang xử lý <b>${n0(progCnt)}</b> · Mới tạo <b>${n0(newCnt)}</b> · Bấm dòng để lọc</div>
                       </div>
                       ${selExactStatus !== 'all' ? `<button type="button" class="nui-btn-sm" onclick="nuiSetTab9FnbExactStatus('all')">✕ Bỏ lọc trạng thái</button>` : ''}
@@ -8122,7 +8146,7 @@
                     </div>
                   </div>
 
-                  <div class="nui-card" style="background:var(--nui-surface)">
+                  <div class="nui-card" style="background:var(--nui-surface-2)">
                     <div class="nui-card-head">
                       <div>
                         <h4 class="nui-card-title">🎯 Biểu Đồ Trạng Thái TK Bug/Case</h4>
@@ -8133,49 +8157,32 @@
                   </div>
                 </div>
 
-                <div class="nui-card" style="background:var(--nui-surface)">
-                  <div class="nui-card-head" style="flex-wrap:wrap;gap:10px">
-                    <div>
-                      <h4 class="nui-card-title">🎫 Mục ${fnb.sec2Order || 4} · ${esc(fnb.sec2Title)} (${shownTickets.length}/${allTickets.length} ticket)${selExactStatus !== 'all' ? ` · <span class="nui-chip info">${esc(selExactStatus)}</span>` : ''}</h4>
-                      <div class="nui-card-sub">${esc(fnb.sec2Sub || 'Theo dõi từng mã TK Bug/Case theo gian hàng và trạng thái xử lý')}</div>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                      <div class="nui-seg-group">
-                        <button type="button" class="nui-seg-btn is-online${selStatus === 'all' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('all')">Tất cả (${allTickets.length})</button>
-                        <button type="button" class="nui-seg-btn is-online${selStatus === 'done' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('done')">Đã xong (${doneCnt})</button>
-                        <button type="button" class="nui-seg-btn is-offline${selStatus === 'in_progress' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('in_progress')">Đang xử lý (${progCnt})</button>
-                        <button type="button" class="nui-seg-btn is-offline${selStatus === 'new' && selExactStatus === 'all' ? ' active' : ''}" onclick="nuiSetTab9FnbStatus('new')">Mới tạo (${newCnt})</button>
-                      </div>
-                      <input id="nuiInp_tab9FnbTicket" type="text" placeholder="🔍 Tìm gian hàng, mã TT, lỗi..." value="${esc(NUI_STATE.tab9FnbSearch)}" oninput="nuiSetTab9FnbSearch(this.value)" style="width:220px;font-size:12px;padding:6px 10px">
-                    </div>
-                  </div>
-                  <div class="nui-table-wrap">
-                    <table class="nui-table">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>${esc(fnb.sec2Headers?.[0] || 'Ngày chuyển')}</th>
-                          <th class="l">${esc(fnb.sec2Headers?.[1] || 'Gian hàng')}</th>
-                          <th class="l">${esc(fnb.sec2Headers?.[2] || 'Tên vấn đề')}</th>
-                          <th>${esc(fnb.sec2Headers?.[3] || 'TK Bug/Case')}</th>
-                          <th>${esc(fnb.sec2Headers?.[4] || 'Tình trạng xử lý')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${shownTickets.map((t, idx) => `<tr>
-                          <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
-                          <td style="text-align:center;font-weight:700">${esc(t.date || '–')}</td>
-                          <td class="l" style="font-weight:700;color:var(--nui-accent)">${esc(t.store || '–')}</td>
-                          <td class="l" style="white-space:normal;line-height:1.45;min-width:240px">
-                            <div style="font-weight:600">${esc(t.issue)}</div>
-                            ${t.extraNote ? `<div style="margin-top:4px;padding:4px 8px;border-left:2px solid var(--nui-warn);background:rgba(245,158,11,0.08);font-size:11.5px;color:var(--nui-mut);white-space:pre-line">${esc(t.extraNote)}</div>` : ''}
-                          </td>
-                          <td style="text-align:center;font-family:monospace;font-weight:700">${esc(t.ticketCode || '–')}</td>
-                          <td style="text-align:center">${fnbStatusChip(t.status)}</td>
-                        </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có ticket phù hợp bộ lọc</td></tr>'}
-                      </tbody>
-                    </table>
-                  </div>
+                <div class="nui-table-wrap">
+                  <table class="nui-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>${esc(fnb.sec2Headers?.[0] || 'Ngày chuyển')}</th>
+                        <th class="l">${esc(fnb.sec2Headers?.[1] || 'Gian hàng')}</th>
+                        <th class="l">${esc(fnb.sec2Headers?.[2] || 'Tên vấn đề')}</th>
+                        <th>${esc(fnb.sec2Headers?.[3] || 'TK Bug/Case')}</th>
+                        <th>${esc(fnb.sec2Headers?.[4] || 'Tình trạng xử lý')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${shownTickets.map((t, idx) => `<tr>
+                        <td style="text-align:center;color:var(--nui-mut)">${idx + 1}</td>
+                        <td style="text-align:center;font-weight:700">${esc(t.date || '–')}</td>
+                        <td class="l" style="font-weight:700;color:var(--nui-accent)">${esc(t.store || '–')}</td>
+                        <td class="l" style="white-space:normal;line-height:1.45;min-width:240px">
+                          <div style="font-weight:600">${esc(t.issue)}</div>
+                          ${t.extraNote ? `<div style="margin-top:4px;padding:4px 8px;border-left:2px solid var(--nui-warn);background:rgba(245,158,11,0.08);font-size:11.5px;color:var(--nui-mut);white-space:pre-line">${esc(t.extraNote)}</div>` : ''}
+                        </td>
+                        <td style="text-align:center;font-family:monospace;font-weight:700">${esc(t.ticketCode || '–')}</td>
+                        <td style="text-align:center">${fnbStatusChip(t.status)}</td>
+                      </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--nui-mut)">Không có ticket phù hợp bộ lọc</td></tr>'}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             `;
